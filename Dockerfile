@@ -2,6 +2,9 @@ FROM python:3.11-slim
 
 WORKDIR /app
 
+# Print straight to the container log (recovery links without SMTP, bot logs).
+ENV PYTHONUNBUFFERED=1
+
 # Install deps first (layer caching)
 COPY requirements.txt .
 RUN apt-get update && apt-get install -y --no-install-recommends fonts-dejavu-core && rm -rf /var/lib/apt/lists/* \
