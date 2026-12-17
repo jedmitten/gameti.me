@@ -17,6 +17,12 @@ function mePage() {
     recUsername: '', recEmail: '', recError: '', recSuccess: false, recLoading: false,
     recoverToken: '', recoverPassphrase: '', recoverError: '', recoverLoading: false,
 
+    // Account settings
+    showSettings: false,
+    setEmail: '', setPassphrase: '',
+    settingsError: '', settingsOk: '', settingsLoading: false,
+    showDeleteConfirm: false, deleteLoading: false,
+
     async init() {
       const hash = window.location.hash;
       if (hash && hash.startsWith('#recover:')) {
@@ -162,6 +168,72 @@ function mePage() {
       localStorage.setItem('session_token', data.session_token);
       localStorage.setItem('session_username', data.username);
       this.sessionToken = data.session_token;
+    },
+
+    // ── Account settings ───────────────────────────────────────────
+
+    toggleSettings() {
+      this.showSettings = !this.showSettings;
+      this.settingsError = ''; this.settingsOk = '';
+      this.setEmail = ''; this.setPassphrase = '';
+      this.showDeleteConfirm = false;
+    },
+
+    async saveSettings() {
+      if (this.settingsLoading) return;
+      const body = {};
+      if (this.setEmail.trim()) body.email = this.setEmail.trim();
+      if (this.setPassphrase.trim()) body.passphrase = this.setPassphrase.trim();
+      if (Object.keys(body).length === 0) {
+        this.settingsError = 'Enter a new email or passphrase to update.';
+        return;
+      }
+      this.settingsLoading = true; this.settingsError = ''; this.settingsOk = '';
+      try {
+        const res = await fetch('/api/accounts/me', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', 'X-Session-Token': this.sessionToken },
+          body: JSON.stringify(body),
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({ detail: 'Update failed' }));
+          throw new Error(typeof err.detail === 'string' ? err.detail : 'Update failed');
+        }
+        this.user = await res.json();
+        this.settingsOk = body.passphrase
+          ? 'Saved. Other devices have been signed out.'
+          : 'Saved.';
+        this.setEmail = ''; this.setPassphrase = '';
+      } catch (e) {
+        this.settingsError = e.message;
+      } finally {
+        this.settingsLoading = false;
+      }
+    },
+
+    async deleteAccount() {
+      if (this.deleteLoading) return;
+      this.deleteLoading = true; this.settingsError = '';
+      try {
+        const res = await fetch('/api/accounts/me', {
+          method: 'DELETE',
+          headers: { 'X-Session-Token': this.sessionToken },
+        });
+        if (res.status !== 204 && !res.ok) {
+          const err = await res.json().catch(() => ({ detail: 'Delete failed' }));
+          throw new Error(err.detail || 'Delete failed');
+        }
+        localStorage.removeItem('session_token');
+        localStorage.removeItem('session_username');
+        this.sessionToken = null; this.user = null; this.events = [];
+        this.showSettings = false; this.showDeleteConfirm = false;
+        this.authView = 'login';
+      } catch (e) {
+        this.settingsError = e.message;
+        this.showDeleteConfirm = false;
+      } finally {
+        this.deleteLoading = false;
+      }
     },
 
     // ── Event card helpers ─────────────────────────────────────────

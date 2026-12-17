@@ -57,6 +57,13 @@ async def _get_session_account(token: str, db) -> dict:
     return account
 
 
+def _is_platform_admin_username(username_hmac: str) -> bool:
+    configured = settings.platform_admin_username.strip()
+    if not configured:
+        return False
+    return username_hmac == hmac_username(configured)
+
+
 class CheckUsernameRequest(BaseModel):
     username: str
 
@@ -70,6 +77,11 @@ class RegisterRequest(BaseModel):
 class LoginRequest(BaseModel):
     username: str
     passphrase: str
+
+
+class UpdateAccountRequest(BaseModel):
+    email: Optional[str] = None
+    passphrase: Optional[str] = None
 
 
 class RecoveryRequest(BaseModel):
@@ -137,6 +149,9 @@ async def register(request: Request, body: RegisterRequest):
             ),
         )
 
+        if _is_platform_admin_username(username_hmac):
+            await db.execute("UPDATE accounts SET is_admin=1 WHERE id=?", (account_id,))
+
         session_token = generate_token()
         session_token_hash = hash_token(session_token)
         session_expires = (now + timedelta(days=_SESSION_LIFETIME_DAYS)).isoformat()
@@ -193,8 +208,10 @@ async def login(request: Request, body: LoginRequest):
             (session_token_hash, account["id"], now.isoformat(), session_expires),
         )
 
+        # Promote to platform admin if this is the configured admin username
+        set_admin = ", is_admin=1" if _is_platform_admin_username(account["username_hmac"]) else ""
         await db.execute(
-            "UPDATE accounts SET last_seen=? WHERE id=?",
+            f"UPDATE accounts SET last_seen=?{set_admin} WHERE id=?",
             (now.isoformat(), account["id"]),
         )
 
@@ -240,7 +257,64 @@ async def get_me(
     return {
         "username": decrypt(account["username_enc"]),
         "has_email": account["email_enc"] is not None,
+        "is_admin": bool(account["is_admin"]),
     }
+
+
+@router.patch("/accounts/me")
+async def update_me(
+    body: UpdateAccountRequest,
+    x_session_token: str = Header(alias="X-Session-Token"),
+):
+    """Change email and/or passphrase for the authenticated account."""
+    async with get_db() as db:
+        account = await _get_session_account(x_session_token, db)
+
+        updates: list[str] = []
+        params: list[str] = []
+
+        if body.email is not None:
+            email = validate_email(body.email)
+            updates.append("email_enc=?")
+            params.append(encrypt(email))
+
+        if body.passphrase is not None:
+            if len(body.passphrase) < 8:
+                raise HTTPException(status_code=422, detail="Passphrase must be at least 8 characters")
+            new_hash = await run_in_threadpool(hash_passphrase, body.passphrase)
+            updates.append("passphrase_hash=?")
+            params.append(new_hash)
+
+        if not updates:
+            raise HTTPException(status_code=422, detail="No fields to update")
+
+        params.append(account["id"])
+        await db.execute(f"UPDATE accounts SET {', '.join(updates)} WHERE id=?", params)
+
+        # A passphrase change revokes all other sessions (keeps the current one)
+        if body.passphrase is not None:
+            await db.execute(
+                "DELETE FROM account_sessions WHERE account_id=? AND token_hash != ?",
+                (account["id"], hash_token(x_session_token)),
+            )
+
+        await db.commit()
+
+    return {
+        "username": decrypt(account["username_enc"]),
+        "has_email": body.email is not None or account["email_enc"] is not None,
+    }
+
+
+@router.delete("/accounts/me", status_code=204)
+async def delete_me(
+    x_session_token: str = Header(alias="X-Session-Token"),
+):
+    """Delete the authenticated account. Past responses are detached (account_id → NULL)."""
+    async with get_db() as db:
+        account = await _get_session_account(x_session_token, db)
+        await db.execute("DELETE FROM accounts WHERE id=?", (account["id"],))
+        await db.commit()
 
 
 @router.get("/accounts/me/events")
@@ -252,10 +326,10 @@ async def get_my_events(
 
         async with db.execute(
             """
-            SELECT s.event_id, s.created_at as submitted_at, e.title_enc, e.expires_at
+            SELECT s.event_id, s.created_at as submitted_at, e.title_enc
             FROM submissions s
             JOIN events e ON e.id = s.event_id
-            WHERE s.account_id = ?
+            WHERE s.account_id = ? AND e.deleted_at IS NULL
             ORDER BY s.created_at DESC
             """,
             (account["id"],),

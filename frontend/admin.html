@@ -11,126 +11,238 @@
     <a href="/" class="app-title">Gameti.me</a>
     <span class="version-badge">dev</span>
   </header>
-  <main class="container" style="padding-top:2rem; padding-bottom:4rem">
+  <main class="container" style="padding-top:1.5rem; padding-bottom:4rem">
     <div x-data="adminPage()" x-init="init()">
 
-      <!-- Deleted state -->
-      <div x-show="deleted">
-        <div class="alert alert-success">Event deleted successfully.</div>
-        <a href="/" class="btn btn-primary">Back to Home</a>
+      <!-- No token: token input form -->
+      <div x-show="!adminToken && !loading">
+        <div class="card" style="max-width:480px;margin:0 auto">
+          <h1 style="font-size:1.4rem; font-weight:700; margin-bottom:.5rem;">Event Admin</h1>
+          <p class="text-muted text-sm mb-3">Paste your admin token to manage this event.</p>
+          <div x-show="error" class="alert alert-error mb-2" x-text="error"></div>
+          <div class="form-group">
+            <label for="token-input">Admin Token</label>
+            <input id="token-input" type="text" class="input"
+              placeholder="Paste your admin token here"
+              x-model="tokenInput"
+              @keydown.enter="adminToken = tokenInput; load()">
+          </div>
+          <button class="btn btn-primary btn-full" :disabled="!tokenInput.trim()"
+            @click="adminToken = tokenInput; load()">Load Event</button>
+        </div>
       </div>
 
-      <!-- Main content (not deleted) -->
-      <div x-show="!deleted">
+      <!-- Loading -->
+      <div x-show="loading" style="text-align:center; padding:3rem 0">
+        <span class="spinner-dark"></span>
+        <p class="text-muted mt-2">Loading…</p>
+      </div>
 
-        <!-- No token: token input form -->
-        <div x-show="!adminToken && !loading">
-          <div class="card">
-            <h1 style="font-size:1.5rem; font-weight:700; margin-bottom:.5rem;">Event Admin</h1>
-            <p class="text-muted text-sm mb-3">Paste your admin token to manage this event.</p>
-            <div x-show="error" class="alert alert-error mb-2" x-text="error"></div>
-            <div class="form-group">
-              <label for="token-input">Admin Token</label>
-              <input
-                id="token-input"
-                type="text"
-                class="input"
-                placeholder="Paste your admin token here"
-                x-model="tokenInput"
-                @keydown.enter="adminToken = tokenInput; load()"
-              >
-            </div>
-            <button
-              class="btn btn-primary"
-              :disabled="!tokenInput.trim()"
-              @click="adminToken = tokenInput; load()"
-            >Load Event</button>
-          </div>
+      <!-- Load error (auth ok but failed) -->
+      <div x-show="error && !loading && adminToken && !adminData">
+        <div class="alert alert-error" x-text="error"></div>
+        <button class="btn btn-secondary" @click="adminToken=''; error=''">Try again</button>
+      </div>
+
+      <!-- Loaded -->
+      <div x-show="adminData && !loading">
+
+        <!-- Deleted banner -->
+        <div x-show="deleted" class="alert alert-error mb-2" style="display:flex;flex-wrap:wrap;gap:.75rem;align-items:center;justify-content:space-between">
+          <span><strong>This event is deleted.</strong> Respondents can no longer see it. You can restore it until it expires.</span>
+          <button class="btn btn-primary btn-sm" :disabled="restoring" @click="restoreEvent()">
+            <span x-show="restoring" class="spinner"></span>
+            <span x-text="restoring ? 'Restoring…' : 'Restore event'"></span>
+          </button>
         </div>
 
-        <!-- Loading spinner -->
-        <div x-show="loading" style="text-align:center; padding:3rem 0">
-          <span class="spinner-dark"></span>
-          <p class="text-muted mt-2">Loading...</p>
-        </div>
+        <div x-show="actionError" class="alert alert-error mb-2" x-text="actionError"></div>
 
-        <!-- Error (after token submitted) -->
-        <div x-show="error && !loading && adminToken && !event">
-          <div class="alert alert-error" x-text="error"></div>
-          <button class="btn btn-secondary" @click="adminToken=''; error=''; event=null; adminData=null">Try again</button>
-        </div>
+        <!-- ═══ OVERVIEW ═══ -->
+        <div x-show="view === 'overview'">
+          <h2 style="font-size:1.4rem; font-weight:700; margin-bottom:1.25rem; word-break:break-word" x-text="adminData.title"></h2>
 
-        <!-- Loaded event -->
-        <div x-show="event && adminData && !loading">
-          <h2 style="font-size:1.5rem; font-weight:700; margin-bottom:1.5rem;" x-text="event && event.title"></h2>
-
-          <!-- Stats card -->
+          <!-- Stats -->
           <div class="card mb-2">
-            <h3 style="font-size:1rem; font-weight:600; margin-bottom:1rem; color:var(--color-text-muted)">Event Details</h3>
-            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:1rem;">
+            <h3 class="admin-section-title">Event Details</h3>
+            <div class="admin-stats-grid">
               <div class="count-badge">
                 <div class="text-sm text-muted">Respondents</div>
-                <div style="font-size:1.5rem; font-weight:700; margin-top:.25rem" x-text="adminData && adminData.respondent_count"></div>
+                <div style="font-size:1.5rem; font-weight:700; margin-top:.25rem" x-text="adminData.respondent_count"></div>
               </div>
               <div class="count-badge">
                 <div class="text-sm text-muted">Window</div>
                 <div style="font-weight:600; margin-top:.25rem">
-                  <span x-text="event && event.window_start"></span>
-                  &nbsp;to&nbsp;
-                  <span x-text="event && event.window_end"></span>
+                  <span x-text="fmtDate(adminData.window_start)"></span>
+                  <span class="text-muted"> → </span>
+                  <span x-text="fmtDate(adminData.window_end)"></span>
                 </div>
               </div>
               <div class="count-badge">
-                <div class="text-sm text-muted">Expires</div>
-                <div style="font-weight:600; margin-top:.25rem" x-text="event && event.expires_at ? new Date(event.expires_at).toLocaleDateString('en-US', {year:'numeric', month:'long', day:'numeric'}) : 'Never'"></div>
+                <div class="text-sm text-muted">Daily hours</div>
+                <div style="font-weight:600; margin-top:.25rem" x-text="dayHoursLabel()"></div>
               </div>
             </div>
           </div>
 
-          <!-- Links card -->
+          <!-- Actions -->
           <div class="card mb-2">
-            <h3 style="font-size:1rem; font-weight:600; margin-bottom:1rem; color:var(--color-text-muted)">Links</h3>
-            <div class="flex gap-2" style="flex-wrap:wrap">
-              <a
-                :href="event && '/e/' + event.id"
-                class="btn btn-primary"
-                target="_blank"
-              >View Results &amp; Submit &rarr;</a>
+            <h3 class="admin-section-title">Manage</h3>
+            <div class="admin-action-row">
+              <a :href="'/e/' + adminData.id" class="btn btn-primary" target="_blank"
+                x-show="!deleted">View / Submit &rarr;</a>
+              <button class="btn btn-secondary" @click="openEdit()" x-show="!deleted">Edit event</button>
+              <button class="btn btn-secondary" :disabled="copying" @click="copyEvent()">
+                <span x-show="copying" class="spinner"></span>
+                <span x-text="copying ? 'Copying…' : 'Duplicate event'"></span>
+              </button>
             </div>
+          </div>
+
+          <!-- Copy result -->
+          <div class="card mb-2" x-show="copyResult" style="border:1.5px solid var(--yes)">
+            <h3 class="admin-section-title" style="color:#087F5B">Copy created</h3>
+            <p class="text-sm text-muted mb-2">A new event was created with the same settings and no responses. Save both links.</p>
+            <div class="token-row">
+              <span class="text-xs text-muted">Share URL</span>
+              <div class="token-box" x-text="copyResult && copyResult.share_url"></div>
+              <button class="btn btn-secondary btn-sm" @click="copy(copyResult.share_url, 'copiedShare')"
+                x-text="copiedShare ? 'Copied!' : 'Copy'"></button>
+            </div>
+            <div class="token-row">
+              <span class="text-xs text-muted">Admin token</span>
+              <div class="token-box" x-text="copyResult && copyResult.admin_token"></div>
+              <button class="btn btn-secondary btn-sm" @click="copy(copyResult.admin_token, 'copiedAdmin')"
+                x-text="copiedAdmin ? 'Copied!' : 'Copy'"></button>
+            </div>
+            <a :href="'/admin/' + copyResult.event_id + '?key=' + copyResult.admin_token"
+              class="btn btn-primary btn-sm mt-2">Open the copy's admin →</a>
           </div>
 
           <!-- Danger zone -->
-          <div class="card" style="border:1.5px solid var(--color-no-light)">
-            <h3 style="font-size:1rem; font-weight:600; margin-bottom:.5rem; color:#991b1b">Danger Zone</h3>
-            <p class="text-sm text-muted mb-3">Permanently delete this event and all responses. This cannot be undone.</p>
-
+          <div class="card" x-show="!deleted" style="border:1.5px solid var(--no-light)">
+            <h3 class="admin-section-title" style="color:#991b1b">Danger Zone</h3>
+            <p class="text-sm text-muted mb-3">Delete this event. It becomes invisible to respondents, but you can restore it until it expires.</p>
             <div x-show="!showDeleteConfirm">
-              <button class="btn btn-danger" @click="showDeleteConfirm = true">Delete Event</button>
+              <button class="btn btn-danger" @click="showDeleteConfirm = true">Delete event</button>
             </div>
-
             <div x-show="showDeleteConfirm">
-              <div class="alert alert-error mb-2">
-                This will permanently delete the event and all responses. Are you sure?
-              </div>
-              <div class="flex gap-2 items-center">
-                <button
-                  class="btn btn-danger"
-                  :disabled="deleting"
-                  @click="deleteEvent()"
-                >
+              <div class="alert alert-error mb-2">Hide this event from respondents? You can restore it later.</div>
+              <div class="admin-action-row">
+                <button class="btn btn-danger" :disabled="deleting" @click="deleteEvent()">
                   <span x-show="deleting" class="spinner"></span>
-                  <span x-text="deleting ? 'Deleting...' : 'Yes, delete permanently'"></span>
+                  <span x-text="deleting ? 'Deleting…' : 'Yes, delete'"></span>
                 </button>
                 <button class="btn btn-secondary" @click="showDeleteConfirm = false" :disabled="deleting">Cancel</button>
               </div>
             </div>
           </div>
-        </div>
+        </div><!-- end overview -->
 
-      </div><!-- end !deleted -->
+        <!-- ═══ EDIT ═══ -->
+        <div x-show="view === 'edit'">
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem;margin-bottom:1rem">
+            <h2 style="font-size:1.3rem; font-weight:700;">Edit event</h2>
+            <button class="btn btn-ghost btn-sm" @click="cancelEdit()">← Back</button>
+          </div>
+
+          <div x-show="editError" class="alert alert-error mb-2" x-text="editError"></div>
+
+          <!-- Basics -->
+          <div class="card">
+            <div class="form-group">
+              <label for="edit-title">Title</label>
+              <input id="edit-title" type="text" class="input" maxlength="200" x-model="title">
+            </div>
+            <div class="form-group" style="margin-bottom:0">
+              <label for="edit-desc">Description <span class="text-xs text-muted" style="text-transform:none;font-weight:400">(optional)</span></label>
+              <textarea id="edit-desc" class="input" maxlength="1000" rows="2" x-model="description"></textarea>
+            </div>
+          </div>
+
+          <!-- Date range picker -->
+          <div class="card">
+            <div class="card-title">Date range</div>
+            <div class="card-hint">Tightening the window prunes any responses that fall outside the new range.</div>
+
+            <div class="step-picker">
+              <span class="step-pill" :class="pickerStep === 'start' ? 'active' : (window_start ? 'done' : '')">1 · Start date</span>
+              <span class="step-pill" :class="pickerStep === 'end' ? 'active' : (window_end ? 'done' : '')">2 · End date</span>
+            </div>
+
+            <div class="month-header">
+              <button class="month-nav-btn" @click="prevMonth()" :disabled="!canGoPrev">&#8249;</button>
+              <span class="month-label" x-text="pickerMonthLabel"></span>
+              <button class="month-nav-btn" @click="nextMonth()">&#8250;</button>
+            </div>
+
+            <div class="cal-grid">
+              <div class="cal-day-header">Su</div>
+              <div class="cal-day-header">Mo</div>
+              <div class="cal-day-header">Tu</div>
+              <div class="cal-day-header">We</div>
+              <div class="cal-day-header">Th</div>
+              <div class="cal-day-header">Fr</div>
+              <div class="cal-day-header">Sa</div>
+              <template x-for="(cell, idx) in pickerCells" :key="idx">
+                <div :class="getCellClass(cell)" @click="pickDate(cell)" x-text="cell.blank ? '' : cell.day"></div>
+              </template>
+            </div>
+
+            <div class="range-hint">
+              <template x-if="window_start && window_end">
+                <span>
+                  <strong x-text="fmtDate(window_start)"></strong> &nbsp;→&nbsp; <strong x-text="fmtDate(window_end)"></strong>
+                  &nbsp;·&nbsp; <span x-text="rangeDays + ' days'"></span>
+                  <button class="btn btn-ghost btn-sm" @click="clearDates()" style="font-size:.72rem;padding:.15rem .5rem;margin-left:.25rem">Clear</button>
+                </span>
+              </template>
+              <template x-if="!(window_start && window_end)">
+                <span x-text="pickerStep === 'start' ? 'Click a day to set the start date' : 'Now click the last day of this event window'"></span>
+              </template>
+            </div>
+          </div>
+
+          <!-- Daily hours slider -->
+          <div class="card">
+            <div class="card-title">Daily hours</div>
+            <div class="card-hint">Earliest and latest time respondents can mark, in 30-minute steps. Drag the pills or tap the bar.</div>
+            <div class="time-range-outer">
+              <div class="time-range-track" id="time-track"
+                @mousedown="trackClick($event)" @touchstart.prevent="trackClick($event)">
+                <div class="time-range-fill" id="time-fill"></div>
+                <div class="time-range-inner" id="time-inner">
+                  <template x-for="s in 48" :key="s">
+                    <div class="time-segment" :class="isInRange(s-1) ? 'in-range' : ''"></div>
+                  </template>
+                </div>
+              </div>
+              <div class="time-handles-row">
+                <div class="time-handle-pill" id="handle-start" :class="dragging === 'start' ? 'dragging' : ''"
+                  @mousedown.stop="startDrag('start', $event)" @touchstart.stop.prevent="startDrag('start', $event)"
+                  x-text="formatSlot(day_start_slot)"></div>
+                <span class="time-between-label" x-text="slotRangeLabel"></span>
+                <div class="time-handle-pill" id="handle-end" :class="dragging === 'end' ? 'dragging' : ''"
+                  @mousedown.stop="startDrag('end', $event)" @touchstart.stop.prevent="startDrag('end', $event)"
+                  x-text="formatSlot(day_end_slot)"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="admin-action-row mt-2">
+            <button class="btn btn-primary" style="flex:1" :disabled="!canSave || saving" @click="saveEdit()">
+              <span x-show="saving" class="spinner"></span>
+              <span x-text="saving ? 'Saving…' : 'Save changes'"></span>
+            </button>
+            <button class="btn btn-secondary" :disabled="saving" @click="cancelEdit()">Cancel</button>
+          </div>
+        </div><!-- end edit -->
+
+      </div><!-- end loaded -->
     </div>
   </main>
   <script defer src="/static/alpine.min.js" integrity="sha384-pb6hrQvo4s23cEUFtj0CZkzGE3jyK3pj26RIupXXxhSrrcUA/Cn0lZgcCrGH0t6L" crossorigin="anonymous"></script>
+  <script src="/static/util.js"></script>
   <script src="/static/admin.js"></script>
   <script src="/static/version.js"></script>
 </body>

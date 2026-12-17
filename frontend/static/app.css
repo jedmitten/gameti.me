@@ -407,7 +407,22 @@ textarea.input { resize: vertical; min-height: 68px; }
   font-weight: 400;
 }
 
-.cal-cell:not(.blank):not(.past):not(.out-window):hover {
+/* Hover hint only on selectable, not-yet-selected days, so a selected day
+   stays visibly selected while the pointer is still on it. */
+.cal-cell:not(.blank):not(.past):not(.out-window):not(.selected):not(.range-start):not(.range-end):not(.in-range):hover {
+  background: var(--primary-light);
+  color: var(--primary);
+}
+
+/* Hovering an already-selected day keeps it clearly selected (darker cue). */
+.cal-cell.selected:hover,
+.cal-cell.range-start:hover,
+.cal-cell.range-end:hover {
+  background: #2F4BC4;
+  color: white;
+}
+
+.cal-cell.in-range:hover {
   background: var(--primary-light);
   color: var(--primary);
 }
@@ -531,20 +546,21 @@ textarea.input { resize: vertical; min-height: 68px; }
 .hour-grid {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 3px;
   padding: .625rem;
+  user-select: none;
 }
 
 .hour-cell {
-  padding: .3rem .55rem;
+  padding: .26rem .4rem;
   border-radius: 6px;
-  font-size: .76rem;
+  font-size: .72rem;
   font-weight: 500;
   cursor: pointer;
   border: 1.5px solid var(--border);
   user-select: none;
   transition: all .1s;
-  min-width: 48px;
+  min-width: 54px;
   text-align: center;
 }
 
@@ -705,14 +721,43 @@ textarea.input { resize: vertical; min-height: 68px; }
 .w-full { width: 100%; }
 .hidden { display: none; }
 
+/* Admin page */
+.admin-section-title {
+  font-size: 1rem;
+  font-weight: 600;
+  margin-bottom: 1rem;
+  color: var(--text-muted);
+}
+
+.admin-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 1rem;
+}
+
+.admin-action-row {
+  display: flex;
+  gap: .625rem;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+/* Ensure comfortable tap targets on touch devices */
+.admin-action-row .btn { min-height: 44px; }
+
 /* Responsive */
 @media (max-width: 720px) {
   .create-layout { grid-template-columns: 1fr; }
   .create-preview { position: static; order: -1; }
-  .hour-grid { font-size: .73rem; }
+  .hour-grid { font-size: .68rem; }
+  .hour-cell { min-width: 46px; padding: .22rem .32rem; }
   .btn { padding: .5rem 1rem; }
   .card { padding: 1rem; }
   .container { padding: .875rem .875rem 4rem; }
+  .admin-stats-grid { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
+  /* Full-width, stacked action buttons are easier to tap on phones */
+  .admin-action-row { flex-direction: column; align-items: stretch; }
+  .admin-action-row .btn { width: 100%; }
 }
 
 @media (max-width: 480px) {

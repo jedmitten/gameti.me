@@ -9,10 +9,9 @@ class Settings(BaseSettings):
     )
 
     secret_key: str
-    site_admin_secret: str
+    platform_admin_username: str = ""
     db_path: str = "data/gametime.db"
     base_url: str = "http://localhost:8000"
-    event_expiry_days: int = 90
     smtp_host: str = ""
     smtp_port: int = 587
     smtp_user: str = ""

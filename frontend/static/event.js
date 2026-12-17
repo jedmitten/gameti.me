@@ -22,24 +22,42 @@ function eventPage() {
     signInPassphrase: '',
     signInError: '',
 
+    // GM: only the event creator's browser holds this event's admin token
+    gmAdminToken: localStorage.getItem('gm_admin_' + window.location.pathname.split('/')[2]),
+    asGm: true,
+
     // Session
     sessionToken: localStorage.getItem('session_token'),
     sessionUsername: localStorage.getItem('session_username'),
 
     // Calendar state
     selectedDays: {},
-    hours: {},
+    slots: {},
 
     // Calendar drag
     isDragging: false,
     dragStart: null,
     dragMode: null,
 
+    // Time slot drag (anchor → cursor range fill, propagating anchor's color)
+    isSlotDragging: false,
+    slotDragColor: null,      // color being painted across the range
+    slotDragDate: null,
+    slotDragAnchor: null,     // slot number where the drag started
+    slotDragSnapshot: null,   // day's slots before the drag, for live preview
+    slotDragMoved: false,     // did the pointer actually leave the anchor?
+
     // Submission result
     editToken: null,
     copiedEdit: false,
     submitting: false,
     submitError: '',
+
+    // Withdraw
+    hasExistingSubmission: false,
+    showWithdrawConfirm: false,
+    withdrawing: false,
+    withdrawError: '',
 
     // Results tab state
     results: null,
@@ -68,6 +86,7 @@ function eventPage() {
               const subData = await subRes.json();
               this._loadSubmission(subData);
               this.name = this.sessionUsername || '';
+              this.hasExistingSubmission = true;
               this.submitStep = 'calendar';
             } else if (subRes.status === 401) {
               // Session expired
@@ -86,20 +105,23 @@ function eventPage() {
       this.loading = false;
 
       // Add global mouseup listener for drag
-      window.addEventListener('mouseup', () => { this.isDragging = false; });
+      window.addEventListener('mouseup', () => {
+        this.isDragging = false;
+        this.endSlotDrag();
+      });
     },
 
     _loadSubmission(data) {
       if (!data || !data.availability) return;
-      const newHours = {};
+      const newSlots = {};
       const newDays = {};
-      for (const slot of data.availability) {
-        newDays[slot.date] = true;
-        if (!newHours[slot.date]) newHours[slot.date] = {};
-        newHours[slot.date][slot.hour] = slot.status;
+      for (const item of data.availability) {
+        newDays[item.date] = true;
+        if (!newSlots[item.date]) newSlots[item.date] = {};
+        newSlots[item.date][item.slot] = item.status;
       }
       this.selectedDays = newDays;
-      this.hours = newHours;
+      this.slots = newSlots;
     },
 
     // Computed: months in range
@@ -145,13 +167,13 @@ function eventPage() {
       return months;
     },
 
-    get availableHours() {
+    get availableSlots() {
       if (!this.event) return [];
-      const hrs = [];
-      for (let h = this.event.day_start_hour; h < this.event.day_end_hour; h++) {
-        hrs.push(h);
+      const slots = [];
+      for (let s = this.event.day_start_slot; s < this.event.day_end_slot; s++) {
+        slots.push(s);
       }
-      return hrs;
+      return slots;
     },
 
     get sortedSelectedDays() {
@@ -159,30 +181,54 @@ function eventPage() {
     },
 
     get submissionSummary() {
-      let yes = 0, maybe = 0, no = 0;
-      for (const date of Object.keys(this.hours)) {
-        for (const hour of Object.keys(this.hours[date])) {
-          const s = this.hours[date][hour];
+      let yes = 0, maybe = 0;
+      for (const date of Object.keys(this.slots)) {
+        for (const slot of Object.keys(this.slots[date])) {
+          const s = this.slots[date][slot];
           if (s === 'yes') yes++;
           else if (s === 'maybe') maybe++;
-          else if (s === 'no') no++;
         }
       }
-      return { days: this.sortedSelectedDays.length, yes, maybe, no };
+      return { days: this.sortedSelectedDays.length, yes, maybe };
     },
 
     get canSubmit() {
       const summary = this.submissionSummary;
-      const hasSlots = summary.yes + summary.maybe + summary.no > 0;
+      const hasSlots = summary.yes + summary.maybe > 0;
       const hasName = (this.name && this.name.trim()) || this.sessionUsername;
       return hasSlots && hasName && !this.submitting;
     },
 
     get topSlots() {
       if (!this.results || !this.results.slots) return [];
-      return [...this.results.slots]
-        .sort((a, b) => b.score - a.score)
-        .slice(0, 5);
+      // Merge contiguous slots on the same day with identical counts into one
+      // block, so e.g. 3:00, 3:30, 4:00 collapse into a single "3pm–4:30pm" row.
+      const sorted = [...this.results.slots].sort((a, b) =>
+        a.date === b.date ? a.slot - b.slot : (a.date < b.date ? -1 : 1));
+      const blocks = [];
+      for (const s of sorted) {
+        const prev = blocks[blocks.length - 1];
+        if (prev && prev.date === s.date && s.slot === prev.endSlot + 1 &&
+            prev.yes === s.yes && prev.maybe === s.maybe &&
+            prev.gm === s.gm && prev.unavailable === s.unavailable) {
+          prev.endSlot = s.slot;
+        } else {
+          blocks.push({
+            date: s.date, startSlot: s.slot, endSlot: s.slot,
+            yes: s.yes, maybe: s.maybe, score: s.score,
+            gm: s.gm, unavailable: s.unavailable,
+          });
+        }
+      }
+      return blocks.sort((a, b) => b.score - a.score).slice(0, 5);
+    },
+
+    gmBadge(gm) {
+      return { yes: 'GM can', maybe: 'GM maybe', no: "GM can't" }[gm] || '';
+    },
+
+    gmBadgeClass(gm) {
+      return { yes: 'yes-badge', maybe: 'maybe-badge', no: 'no-badge' }[gm] || '';
     },
 
     async checkName() {
@@ -225,13 +271,13 @@ function eventPage() {
         const newDays = { ...this.selectedDays };
         delete newDays[date];
         this.selectedDays = newDays;
-        const newHours = { ...this.hours };
-        delete newHours[date];
-        this.hours = newHours;
+        const newSlots = { ...this.slots };
+        delete newSlots[date];
+        this.slots = newSlots;
       } else {
         this.selectedDays = { ...this.selectedDays, [date]: true };
-        if (!this.hours[date]) {
-          this.hours = { ...this.hours, [date]: {} };
+        if (!this.slots[date]) {
+          this.slots = { ...this.slots, [date]: {} };
         }
       }
     },
@@ -246,40 +292,97 @@ function eventPage() {
       if (!this.isDragging) return;
       if (this.dragMode === 'select' && !this.selectedDays[cell.date]) {
         this.selectedDays = { ...this.selectedDays, [cell.date]: true };
-        if (!this.hours[cell.date]) {
-          this.hours = { ...this.hours, [cell.date]: {} };
+        if (!this.slots[cell.date]) {
+          this.slots = { ...this.slots, [cell.date]: {} };
         }
       } else if (this.dragMode === 'deselect' && this.selectedDays[cell.date]) {
         const newDays = { ...this.selectedDays };
         delete newDays[cell.date];
         this.selectedDays = newDays;
-        const newHours = { ...this.hours };
-        delete newHours[cell.date];
-        this.hours = newHours;
+        const newSlots = { ...this.slots };
+        delete newSlots[cell.date];
+        this.slots = newSlots;
       }
     },
 
-    toggleHour(date, hour) {
-      const current = (this.hours[date] && this.hours[date][hour]) || 'unset';
-      const cycle = { 'unset': 'yes', 'yes': 'maybe', 'maybe': 'no', 'no': 'unset' };
-      const next = cycle[current];
-      const dateHours = { ...(this.hours[date] || {}) };
-      if (next === 'unset') {
-        delete dateHours[hour];
-      } else {
-        dateHours[hour] = next;
+    // A plain click (no drag) cycles the single cell: Yes → Maybe → No → clear.
+    toggleSlot(date, slot) {
+      if (this.slotDragMoved) { this.slotDragMoved = false; return; }  // was a drag
+      const current = (this.slots[date] && this.slots[date][slot]) || 'unset';
+      const cycle = { 'unset': 'yes', 'yes': 'maybe', 'maybe': 'unset' };
+      this._setSlot(date, slot, cycle[current]);
+    },
+
+    // Press: remember the anchor and the color to propagate (the anchor's own
+    // color, or Yes if the anchor is empty). Painting waits for actual movement
+    // so a plain click still cycles via toggleSlot.
+    startSlotDrag(date, slot) {
+      const current = (this.slots[date] && this.slots[date][slot]) || 'unset';
+      this.isSlotDragging = true;
+      this.slotDragMoved = false;
+      this.slotDragDate = date;
+      this.slotDragAnchor = slot;
+      this.slotDragColor = current === 'unset' ? 'yes' : current;
+      this.slotDragSnapshot = { ...(this.slots[date] || {}) };
+    },
+
+    // Grid-level pointer tracking for both mouse and touch. Resolving the cell
+    // under the pointer with elementFromPoint (rather than per-cell mousemove)
+    // means fast or zig-zag drags never skip cells or leave gaps, because the
+    // whole anchor→cursor range is refilled from the snapshot on every move.
+    slotPointerMove(e) {
+      if (!this.isSlotDragging) return;
+      // Mouse button released (possibly outside the grid) → the drag is over.
+      if (e.type === 'mousemove' && e.buttons === 0) { this.endSlotDrag(); return; }
+      const pt = e.touches ? e.touches[0] : e;
+      if (!pt) return;
+      const el = document.elementFromPoint(pt.clientX, pt.clientY);
+      if (!el || el.dataset.slot === undefined || el.dataset.date !== this.slotDragDate) return;
+      const slot = parseInt(el.dataset.slot, 10);
+      // Don't paint until the pointer actually leaves the anchor, so a plain
+      // click (with tiny jitter) still cycles via toggleSlot.
+      if (slot === this.slotDragAnchor && !this.slotDragMoved) return;
+      this.slotDragMoved = true;
+      this._applySlotRange(slot);
+    },
+
+    endSlotDrag() {
+      this.isSlotDragging = false;
+      this.slotDragSnapshot = null;
+    },
+
+    // Fill every slot between the anchor and the cursor with the drag color,
+    // rebuilt each move from the pre-drag snapshot so backing off un-paints.
+    _applySlotRange(slot) {
+      const date = this.slotDragDate;
+      const lo = Math.min(this.slotDragAnchor, slot);
+      const hi = Math.max(this.slotDragAnchor, slot);
+      const dateSlots = { ...(this.slotDragSnapshot || {}) };
+      for (let s = lo; s <= hi; s++) {
+        if (this.slotDragColor === 'unset') delete dateSlots[s];
+        else dateSlots[s] = this.slotDragColor;
       }
-      this.hours = { ...this.hours, [date]: dateHours };
+      this.slots = { ...this.slots, [date]: dateSlots };
+    },
+
+    _setSlot(date, slot, status) {
+      const dateSlots = { ...(this.slots[date] || {}) };
+      if (status === 'unset') {
+        delete dateSlots[slot];
+      } else {
+        dateSlots[slot] = status;
+      }
+      this.slots = { ...this.slots, [date]: dateSlots };
     },
 
     markAllDay(date, status) {
-      const dateHours = {};
+      const dateSlots = {};
       if (status !== 'unset') {
-        for (const h of this.availableHours) {
-          dateHours[h] = status;
+        for (const s of this.availableSlots) {
+          dateSlots[s] = status;
         }
       }
-      this.hours = { ...this.hours, [date]: dateHours };
+      this.slots = { ...this.slots, [date]: dateSlots };
     },
 
     async submit() {
@@ -289,11 +392,11 @@ function eventPage() {
       try {
         // Build availability array
         const availability = [];
-        for (const date of Object.keys(this.hours)) {
-          for (const hourStr of Object.keys(this.hours[date])) {
-            const status = this.hours[date][hourStr];
+        for (const date of Object.keys(this.slots)) {
+          for (const slotStr of Object.keys(this.slots[date])) {
+            const status = this.slots[date][slotStr];
             if (status && status !== 'unset') {
-              availability.push({ date, hour: parseInt(hourStr, 10), status });
+              availability.push({ date, slot: parseInt(slotStr, 10), status });
             }
           }
         }
@@ -311,6 +414,10 @@ function eventPage() {
 
         const headers = { 'Content-Type': 'application/json' };
         if (this.sessionToken) headers['X-Session-Token'] = this.sessionToken;
+        if (this.gmAdminToken) {
+          headers['X-Admin-Token'] = this.gmAdminToken;
+          body.as_gm = this.asGm;
+        }
 
         const res = await fetch(`/api/events/${this.eventId}/submissions`, {
           method: 'POST',
@@ -329,6 +436,14 @@ function eventPage() {
           throw new Error(err.message || 'Conflict error');
         }
 
+        if (res.status === 403 && this.gmAdminToken) {
+          // The stored admin key no longer matches; forget it and submit as a player.
+          localStorage.removeItem('gm_admin_' + this.eventId);
+          this.gmAdminToken = null;
+          this.submitting = false;
+          return this.submit();
+        }
+
         if (!res.ok) {
           const err = await res.json().catch(() => ({ detail: 'Server error' }));
           throw new Error(err.detail || 'Failed to submit');
@@ -345,11 +460,45 @@ function eventPage() {
           this.sessionUsername = this.name.trim();
         }
 
+        this.hasExistingSubmission = true;
         this.submitStep = 'done';
       } catch (e) {
         this.submitError = e.message;
       } finally {
         this.submitting = false;
+      }
+    },
+
+    async withdraw() {
+      if (this.withdrawing) return;
+      if (!this.editToken && !this.sessionToken) return;
+      this.withdrawing = true;
+      this.withdrawError = '';
+      try {
+        const headers = {};
+        if (this.editToken) headers['X-Edit-Token'] = this.editToken;
+        if (this.sessionToken) headers['X-Session-Token'] = this.sessionToken;
+
+        const res = await fetch(`/api/events/${this.eventId}/submissions`, {
+          method: 'DELETE',
+          headers,
+        });
+        if (res.status !== 204 && !res.ok) {
+          const err = await res.json().catch(() => ({ detail: 'Failed to withdraw' }));
+          throw new Error(err.detail || 'Failed to withdraw response');
+        }
+        // Clear local response state
+        this.selectedDays = {};
+        this.slots = {};
+        this.editToken = null;
+        this.hasExistingSubmission = false;
+        this.showWithdrawConfirm = false;
+        this.submitStep = 'withdrawn';
+      } catch (e) {
+        this.withdrawError = e.message;
+        this.showWithdrawConfirm = false;
+      } finally {
+        this.withdrawing = false;
       }
     },
 
@@ -395,15 +544,17 @@ function eventPage() {
       this.submitStep = 'name';
     },
 
-    async loadResults() {
-      this.resultsLoading = true;
+    async loadResults(silent = false) {
+      // Background polls are silent: don't toggle the loading state, which would
+      // hide the results block and reset the user's scroll position.
+      if (!silent) this.resultsLoading = true;
       try {
         const res = await fetch(`/api/events/${this.eventId}/results`);
         if (res.ok) {
           this.results = await res.json();
         }
       } catch (e) { /* ignore */ }
-      this.resultsLoading = false;
+      if (!silent) this.resultsLoading = false;
     },
 
     async switchTab(tab) {
@@ -411,7 +562,7 @@ function eventPage() {
       if (tab === 'results') {
         this.activeTab = tab;
         await this.loadResults();
-        this.resultsInterval = setInterval(() => this.loadResults(), 30000);
+        this.resultsInterval = setInterval(() => this.loadResults(true), 30000);
       } else {
         if (this.resultsInterval) {
           clearInterval(this.resultsInterval);
@@ -425,26 +576,49 @@ function eventPage() {
       this.submitStep = 'name';
       this.name = this.sessionUsername || '';
       this.selectedDays = {};
-      this.hours = {};
+      this.slots = {};
       this.editToken = null;
       this.submitError = '';
       this.wantRegister = false;
       this.regEmail = '';
       this.regPassphrase = '';
+      this.showWithdrawConfirm = false;
+      this.withdrawError = '';
     },
 
     async copyEditToken() {
       if (!this.editToken) return;
-      await navigator.clipboard.writeText(this.editToken);
+      const ok = await window.copyText(this.editToken);
+      if (!ok) return;
       this.copiedEdit = true;
       setTimeout(() => { this.copiedEdit = false; }, 2000);
     },
 
     formatHour(h) {
+      h = ((h % 24) + 24) % 24;
       if (h === 0) return '12am';
       if (h < 12) return h + 'am';
       if (h === 12) return '12pm';
       return (h - 12) + 'pm';
+    },
+
+    formatSlot(slot) {
+      const h = Math.floor(slot / 2);
+      const half = slot % 2 === 1;
+      const label = this.formatHour(h);
+      if (!half) return label;
+      return `${label.slice(0, -2)}:30${label.slice(-2)}`;
+    },
+
+    // A slot spans 30 minutes — render it as a start–end range, e.g. "2:30–3pm"
+    formatSlotRange(slot) {
+      return `${this.formatSlot(slot)}–${this.formatSlot(slot + 1)}`;
+    },
+
+    // A merged block spans slots [start..end] inclusive; the range end is the
+    // close of the last slot, e.g. slots 30–32 → "3pm–4:30pm".
+    formatBlockRange(startSlot, endSlot) {
+      return `${this.formatSlot(startSlot)}–${this.formatSlot(endSlot + 1)}`;
     },
 
     formatDateLabel(date) {
@@ -465,8 +639,8 @@ function eventPage() {
       return cls;
     },
 
-    getHourCellClass(date, hour) {
-      const status = (this.hours[date] && this.hours[date][hour]) || 'unset';
+    getSlotCellClass(date, slot) {
+      const status = (this.slots[date] && this.slots[date][slot]) || 'unset';
       return `hour-cell status-${status}`;
     },
 
@@ -497,7 +671,7 @@ function eventPage() {
 
     getDaySlots(date) {
       if (!date || !this.results || !this.results.slots) return [];
-      return this.results.slots.filter(s => s.date === date).sort((a, b) => a.hour - b.hour);
+      return this.results.slots.filter(s => s.date === date).sort((a, b) => a.slot - b.slot);
     },
   };
 }
