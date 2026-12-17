@@ -43,6 +43,21 @@
               </div>
             </div>
 
+            <!-- Named or anonymous: fixed once created, since people answer under it -->
+            <div class="card">
+              <div class="form-group" style="margin-bottom:0">
+                <label>Who sees what</label>
+                <label class="flex gap-1 items-center text-sm" style="cursor:pointer;text-transform:none;font-weight:400">
+                  <input type="radio" name="show-names" :value="true" x-model.boolean="showNames">
+                  <span><strong>Show who answered</strong> (best for game groups): everyone sees each other's names and times.</span>
+                </label>
+                <label class="flex gap-1 items-center text-sm mt-1" style="cursor:pointer;text-transform:none;font-weight:400">
+                  <input type="radio" name="show-names" :value="false" x-model.boolean="showNames">
+                  <span><strong>Keep answers anonymous</strong>: only totals are shown, never names.</span>
+                </label>
+              </div>
+            </div>
+
             <!-- Timezone -->
             <div class="card">
               <div class="form-group" style="margin-bottom:0">
@@ -267,6 +282,10 @@
             <div class="confirm-row" x-show="description">
               <span class="confirm-key">Description</span>
               <span class="confirm-val" x-text="description"></span>
+            </div>
+            <div class="confirm-row">
+              <span class="confirm-key">Answers</span>
+              <span class="confirm-val" x-text="showNames ? 'Named: everyone sees who answered' : 'Anonymous: totals only'"></span>
             </div>
             <div class="confirm-row">
               <span class="confirm-key">Date range</span>

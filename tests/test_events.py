@@ -274,9 +274,9 @@ def test_admin_view_no_names_in_response(client, event_id, admin_token, avail_it
         f"/api/events/{event_id}/admin",
         headers={"X-Admin-Token": admin_token},
     )
-    body = res.text
-    assert "Alice" not in body
-    assert "name" not in body
+    body = res.json()
+    assert "Alice" not in res.text
+    assert [k for k in body if "name" in k] == ["show_names"]   # a setting, not a name
 
 
 def test_admin_view_wrong_token(client, event_id):

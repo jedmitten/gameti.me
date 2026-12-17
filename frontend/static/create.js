@@ -6,6 +6,7 @@ function createEvent() {
 
     title: '',
     description: '',
+    showNames: true,     // named by default; anonymous is the opt-in
     timezone: 'UTC',   // replaced in init() by the browser zone when it is offered
     window_start: '',
     window_end: '',
@@ -222,6 +223,7 @@ function createEvent() {
           body: JSON.stringify({
             title:          this.title.trim(),
             description:    this.description.trim() || null,
+            show_names:     this.showNames,
             timezone:       this.timezone,
             window_start:   this.window_start,
             window_end:     this.window_end,

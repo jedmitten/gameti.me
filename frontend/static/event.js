@@ -237,17 +237,29 @@ function eventPage() {
         const prev = blocks[blocks.length - 1];
         if (prev && prev.date === s.date && s.slot === prev.endSlot + 1 &&
             prev.yes === s.yes && prev.maybe === s.maybe &&
-            prev.gm === s.gm && prev.unavailable === s.unavailable) {
+            prev.gm === s.gm && prev.unavailable === s.unavailable &&
+            this.namesLine(prev) === this.namesLine(s)) {
           prev.endSlot = s.slot;
         } else {
           blocks.push({
             date: s.date, startSlot: s.slot, endSlot: s.slot,
             yes: s.yes, maybe: s.maybe, score: s.score,
             gm: s.gm, unavailable: s.unavailable,
+            yes_names: s.yes_names, maybe_names: s.maybe_names,
+            unavailable_names: s.unavailable_names,
           });
         }
       }
       return blocks.sort((a, b) => b.score - a.score).slice(0, 5);
+    },
+
+    // Named events only: "✅ Rick, Tom · 🤔 Will · ❌ Jed".
+    namesLine(slot) {
+      if (!slot.yes_names) return '';
+      return [['✅', slot.yes_names], ['🤔', slot.maybe_names], ['❌', slot.unavailable_names]]
+        .filter(([, names]) => names && names.length)
+        .map(([icon, names]) => icon + ' ' + names.join(', '))
+        .join(' · ');
     },
 
     gmBadge(gm) {

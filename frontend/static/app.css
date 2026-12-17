@@ -635,7 +635,7 @@ textarea.input { resize: vertical; min-height: 68px; }
 
 .slot-list { list-style: none; display: flex; flex-direction: column; gap: .5rem; }
 .slot-item {
-  display: flex; align-items: center; gap: .75rem;
+  display: flex; flex-wrap: wrap; align-items: center; gap: .75rem;
   padding: .7rem 1rem; background: var(--surface);
   border-radius: var(--radius); border: 1px solid var(--border);
 }

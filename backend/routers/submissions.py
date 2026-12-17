@@ -240,6 +240,9 @@ async def create_submission(
         ) as cursor:
             existing_sub = await cursor.fetchone()
 
+        # Named events keep the name (encrypted) to show beside the answers.
+        name_enc = encrypt(name) if event["show_names"] else None
+
         # Anonymous respondents get an edit token; account holders use their session.
         edit_token = generate_token() if account_id is None else None
         edit_token_hash = hash_token(edit_token) if edit_token else None
@@ -250,8 +253,9 @@ async def create_submission(
 
             submission_id = existing_sub["id"]
             await db.execute(
-                "UPDATE submissions SET account_id=?, edit_token_hash=?, updated_at=? WHERE id=?",
-                (account_id, edit_token_hash, now, submission_id),
+                "UPDATE submissions SET account_id=?, edit_token_hash=?, name_enc=?, updated_at=? "
+                "WHERE id=?",
+                (account_id, edit_token_hash, name_enc, now, submission_id),
             )
             # Replace only what falls inside the event's current window. Answers preserved
             # from an earlier, wider window stay untouched so a later re-expansion
@@ -262,10 +266,12 @@ async def create_submission(
             await db.execute(
                 """
                 INSERT INTO submissions
-                    (id, event_id, account_id, name_hmac, edit_token_hash, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                    (id, event_id, account_id, name_hmac, name_enc, edit_token_hash,
+                     created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (submission_id, event_id, account_id, name_hmac, edit_token_hash, now, now),
+                (submission_id, event_id, account_id, name_hmac, name_enc, edit_token_hash,
+                 now, now),
             )
 
         await _insert_availability(db, submission_id, body.availability, event)

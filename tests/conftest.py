@@ -93,7 +93,10 @@ def clean_db():
 
 @pytest.fixture
 def event(client):
+    """An anonymous event: most of the suite guards the anonymous-mode promises.
+    Named events (the default for new events) have their own tests."""
     res = client.post("/api/events", json={
+        "show_names": False,
         "title": "Test Event",
         "description": "A test event",
         "timezone": "America/Chicago",

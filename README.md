@@ -1,12 +1,12 @@
 # GameTime
 
-A privacy-first collaborative scheduling tool for small groups. No account required to participate — anyone with a link can mark their availability as **Yes** or **Maybe** per time slot (anything left unmarked is treated as unavailable). Results show as an aggregate overlap grid; no individual responses are ever exposed to the event creator or other participants.
+A collaborative scheduling tool for small groups, like a tabletop campaign. No account required to participate — anyone with a link can mark their availability as **Yes** or **Maybe** per time slot (anything left unmarked is treated as unavailable). Each event is either **named** (the default: everyone sees who can make which time) or **anonymous** (only totals, never names or individual answers).
 
 ## Features
 
 - **No login required to respond** — share a link, anyone can participate
-- **Yes / Maybe per half hour** — richer than binary availability, overlap ranked by score
-- **Anonymous by design** — event admins see respondent counts, never names or individual answers
+- **Yes / Maybe per half hour** — richer than binary availability; every time is shown with who (or how many) can make it, and the group decides
+- **Named or anonymous, per event** — named by default so the group sees who's in; anonymous events show only counts, to everyone, at every privilege level
 - **Optional persistent accounts** — reserve a username across events; OAuth-free, email + passphrase only
 - **Encrypted at rest** — AES-256-GCM on all PII fields, Argon2id for passwords, HMAC-SHA256 for lookups; keys never touch the DB
 - **No third-party scripts** — Alpine.js self-hosted, no CDN calls at runtime
@@ -117,7 +117,8 @@ to directly in issues and PRs. Status is what the test suite currently enforces:
 | R2 | Mark availability **Yes** / **Maybe** per 30-minute slot; anything unmarked counts as unavailable | Done |
 | R3 | Amend or withdraw the response later: the browser remembers an edit token | Done |
 | R4 | View aggregate results: yes / maybe / can't counts per slot, listed by most open | Done |
-| R5 | Never see another respondent's name or individual answers, except the event creator's own answer when they choose to answer as GM (E10) | Done |
+| R5 | In a **named** event, see who answered and who can make each time. In an **anonymous** event, never see another respondent's name or individual answers, except the creator's own answer when they choose to answer as GM (E10) | Done |
+| R8 | Be told before answering whether the event is named or anonymous | Done |
 | R6 | Be blocked from using a name registered to an account without signing in | Done |
 | R7 | Be refused submissions outside the event's current window or daily hours | Done |
 
@@ -138,7 +139,7 @@ to directly in issues and PRs. Status is what the test suite currently enforces:
 
 | ID | Capability | Status |
 |---|---|---|
-| E1 | See the respondent count only — never names, never individual answers | Done |
+| E1 | Choose at creation whether the event is **named** (default) or **anonymous**. The choice is fixed, because people answer under it; copies keep it. Events created before the choice existed are anonymous | Done |
 | E2 | Edit the title, description and timezone | Done |
 | E3 | Resize the window — extend **or** contract, in either direction, for both dates and daily hours | Done |
 | E4 | Answers falling outside the new bounds are **hidden, never deleted**; re-expanding the window restores them | Done |
@@ -159,13 +160,14 @@ to directly in issues and PRs. Status is what the test suite currently enforces:
 | P3 | **Permanently delete** an event and all of its responses, unrecoverably | Not started |
 | P4 | Reset any user's passphrase by username, revoking their sessions | Done |
 | P5 | Delete any user's account by username | Done |
-| P6 | **Cannot** see who answered what, read any individual response, or read any user's PII — the anonymity guarantee holds even here | Done |
+| P6 | **Cannot** see who answered what in an anonymous event, read any individual response through the moderation tools, or read any user's PII | Done |
 
 ### Cross-cutting invariants
 
 | ID | Invariant | Status |
 |---|---|---|
-| X1 | No individual response is ever exposed to any actor, at any privilege level. The one exception is consented: the event creator may show **their own** answer as GM (E10) | Done |
+| X1 | In an **anonymous** event, no individual response is ever exposed to any actor, at any privilege level. The one exception is consented: the creator may show **their own** answer as GM (E10). Named events show names only to people with the event link | Done |
+| X7 | Names in named events are encrypted at rest; deleting an account removes its name from every named event (its answers remain as counts) | Done |
 | X2 | Title, description, username and email are encrypted at rest; lookups go through HMAC | Done |
 | X3 | Admin, edit and session tokens are stored only as SHA-256 hashes | Done |
 | X4 | Login failure is indistinguishable between an unknown user and a wrong passphrase | Done |
@@ -215,14 +217,14 @@ docker compose up -d
 
 GameTime presents options, not decisions: it lays out every slot and flags the facts, and never filters or picks. The group decides.
 
-- **GM or organiser:** create the event and send the share link to your players. This browser remembers the event, so when you add your own times you can tick **I'm the GM** to show the group when you're free. Watch the results, then agree a time together.
+- **GM or organiser:** create the event (named, unless your group needs anonymity) and send the share link to your players. This browser remembers the event, so when you add your own times you can tick **I'm the GM** to show the group when you're free. Watch the results, then agree a time together.
 - **Player:** open the link, enter a name, and tap Yes / Maybe on the times you could play. This browser remembers your answer: come back to the same link to change it.
-- **Results:** each slot shows yes / maybe / how many can't and, if the creator answered as GM, the GM's answer.
+- **Results:** each slot shows yes / maybe / can't and, if the creator answered as GM, the GM's answer. In a named event it also shows who: "✅ Rick, Tom · 🤔 Will · ❌ Jed".
 
 ### Creating an Event
 
 1. Visit the home page and click **Create Event**.
-2. Enter a title and optional description.
+2. Enter a title and optional description, and choose **Show who answered** (default) or **Keep answers anonymous**. This can't be changed later.
 3. Select your **timezone** — auto-detected from your browser, editable.
 4. Pick the **availability window**: start and end date using the calendar picker. Respondents can mark any day within this range.
 5. Set **daily time bounds**: the earliest and latest time (in 30-minute increments) respondents may select each day (e.g. 8:00 am – 9:00 pm).
@@ -248,7 +250,7 @@ The **See Results** tab is visible to anyone with the share URL.
 - **Most open times** lists the slots with the most people free. Nothing is hidden or ranked away.
 - The results page refreshes automatically every 30 seconds.
 
-No names are shown at any point. The page shows only aggregate counts.
+In a **named** event the page also lists who has answered and, for each time, who can make it. In an **anonymous** event no names are shown at any point; the page shows only aggregate counts.
 
 ### Persistent Accounts
 
@@ -274,7 +276,7 @@ Each event has one admin, identified by the admin token issued at creation.
 Access the admin panel at `/admin/{event_id}` — paste your admin token when prompted, or append it as `?key={token}` to auto-fill.
 
 The admin panel (all actions authenticated with the admin token) supports:
-- Total number of respondents (no names, no individual data)
+- Total number of respondents, and whether the event is named or anonymous (the admin panel never lists answers; in a named event they're on the public results)
 - Event window
 - A link to the public results view
 - **Edit Event** (`PUT /events/{id}`) — change the title, description, timezone, date window, or daily time bounds. The window may be extended or contracted in either direction at any time. Responses that fall outside the new bounds are hidden from results rather than deleted, so re-expanding the window brings the original answers back. While an answer is hidden it is also frozen: a respondent editing their response during a contraction replaces only the slots currently visible to them, and cannot alter or clear the hidden ones.
@@ -296,7 +298,7 @@ An optional **platform admin** is a real user account with an elevated role, use
 - **Events:** list all events — titles and descriptions are decrypted so that abusive content can actually be identified, alongside dates, respondent counts and archived status — and **archive / unarchive** any event. Search filters the 200 most recent events. Individual responses are **never** exposed; only aggregate respondent counts.
 - **Users:** **reset a passphrase** or **delete an account**, acting by username (no browsing of other users' emails or PII).
 
-The platform admin **cannot see who answered what** — the app's anonymity guarantee holds even here. Event *content* is visible because moderation requires it, but respondent *answers* are not. It also cannot edit event content or read user PII; those were deliberately left out of scope. All actions authenticate with the admin's elevated **session token** (`X-Session-Token`), not a shared secret.
+The moderation tools **never show who answered what**: in anonymous events the guarantee holds even here, and named events show names only on their own public results page. Event *content* is visible because moderation requires it, but respondent *answers* are not. It also cannot edit event content or read user PII; those were deliberately left out of scope. All actions authenticate with the admin's elevated **session token** (`X-Session-Token`), not a shared secret.
 
 ```bash
 # Example: delete an event by ID (session token from logging in as the admin account)
@@ -428,7 +430,7 @@ See [Local development](#local-development).
 
 - **Run the test suite before opening a PR.** All tests must pass: `python -m pytest tests/ -q`
 - **Add tests for new API behaviour.** Aim to cover happy paths, error paths, and any privacy/security invariants.
-- **Privacy properties are non-negotiable.** Do not add features that expose individual respondent data to event admins or other participants. Any change that touches auth, encryption, or anonymity requires extra scrutiny.
+- **Privacy properties are non-negotiable.** In anonymous events, do not add features that expose individual respondent data to event admins or other participants; named events show names only because the creator chose that and respondents were told before answering. Any change that touches auth, encryption, or anonymity requires extra scrutiny.
 - **Keep the frontend dependency-free.** No new external scripts or CDN calls. If a JS library is needed, vendor it under `frontend/static/`.
 - **Follow existing code style.** The backend uses standard FastAPI/Pydantic patterns; the frontend uses Alpine.js components with no build step.
 - **No AI-generated commit messages** that reference the tool used to write them.

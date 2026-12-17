@@ -162,6 +162,12 @@ async def init_db() -> None:
         # that one person's availability is ever shown individually, by their choice.
         if "gm_submission_id" not in columns:
             await db.execute("ALTER TABLE events ADD COLUMN gm_submission_id TEXT")
+        # Named (1) or anonymous (0). Events from before this column existed were
+        # created under the "never shown" promise, so they migrate as anonymous;
+        # new events choose, and default to named.
+        if "show_names" not in columns:
+            await db.execute(
+                "ALTER TABLE events ADD COLUMN show_names INTEGER NOT NULL DEFAULT 0")
 
         # Migration: events no longer expire — drop the vestigial column if present
         if "expires_at" in columns:
@@ -198,6 +204,21 @@ async def init_db() -> None:
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
             )
+        """)
+
+        # A respondent's name, encrypted, kept only in named events.
+        async with db.execute("PRAGMA table_info(submissions)") as cursor:
+            if "name_enc" not in [row["name"] for row in await cursor.fetchall()]:
+                await db.execute("ALTER TABLE submissions ADD COLUMN name_enc TEXT")
+
+        # Deleting an account removes its name from named events; the answers stay
+        # as anonymous counts, the same as in anonymous events.
+        await db.execute("""
+            CREATE TRIGGER IF NOT EXISTS forget_deleted_account_names
+            BEFORE DELETE ON accounts
+            BEGIN
+                UPDATE submissions SET name_enc = NULL WHERE account_id = OLD.id;
+            END
         """)
 
         await _migrate_availability_to_utc(db)

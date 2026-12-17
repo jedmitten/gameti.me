@@ -38,7 +38,7 @@ async def _load_event_for_admin(db, event_id: str, admin_token: str, allow_delet
     return row
 
 
-class CreateEventRequest(BaseModel):
+class EventFields(BaseModel):
     title: str
     description: Optional[str] = None
     timezone: str
@@ -89,7 +89,7 @@ class CreateEventRequest(BaseModel):
         return v
 
     @model_validator(mode="after")
-    def validate_window_and_slots(self) -> "CreateEventRequest":
+    def validate_window_and_slots(self) -> "EventFields":
         if self.window_end < self.window_start:
             raise ValueError("window_end must be >= window_start")
         if self.day_end_slot <= self.day_start_slot:
@@ -97,9 +97,14 @@ class CreateEventRequest(BaseModel):
         return self
 
 
-class UpdateEventRequest(CreateEventRequest):
+class UpdateEventRequest(EventFields):
     """Full-replace of editable event fields; same validation as create."""
-    pass
+
+
+class CreateEventRequest(EventFields):
+    # Named: respondents see each other's names and answers. Anonymous: only
+    # totals, ever. Fixed at creation, since people answer under that promise.
+    show_names: bool = True
 
 
 @router.post("/events", status_code=201)
@@ -119,8 +124,8 @@ async def create_event(request: Request, body: CreateEventRequest):
             """
             INSERT INTO events
                 (id, title_enc, description_enc, timezone, window_start, window_end,
-                 day_start_slot, day_end_slot, admin_token_hash, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 day_start_slot, day_end_slot, admin_token_hash, created_at, show_names)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 event_id,
@@ -133,6 +138,7 @@ async def create_event(request: Request, body: CreateEventRequest):
                 body.day_end_slot,
                 admin_token_hash,
                 created_at,
+                int(body.show_names),
             ),
         )
         await db.commit()
@@ -162,6 +168,7 @@ async def get_event(event_id: str):
         "day_start_slot": row["day_start_slot"],
         "day_end_slot": row["day_end_slot"],
         "created_at": row["created_at"],
+        "show_names": bool(row["show_names"]),
     }
 
 
@@ -290,8 +297,8 @@ async def copy_event(
             """
             INSERT INTO events
                 (id, title_enc, description_enc, timezone, window_start, window_end,
-                 day_start_slot, day_end_slot, admin_token_hash, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 day_start_slot, day_end_slot, admin_token_hash, created_at, show_names)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 new_event_id,
@@ -304,6 +311,7 @@ async def copy_event(
                 src["day_end_slot"],
                 hash_token(new_admin_token),
                 now.isoformat(),
+                src["show_names"],
             ),
         )
         await db.commit()
@@ -342,4 +350,5 @@ async def get_event_admin(
         "day_start_slot": row["day_start_slot"],
         "day_end_slot": row["day_end_slot"],
         "deleted": row["deleted_at"] is not None,
+        "show_names": bool(row["show_names"]),
     }
