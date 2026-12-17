@@ -1,8 +1,7 @@
 """Tests for submission creation, updates, and retrieval."""
 from datetime import date, timedelta
 from tests.conftest import (
-    WIN_START, WIN_END, AVAIL_DATE, AVAIL_HOUR, DAY_START, DAY_END,
-    expire_event,
+    WIN_START, WIN_END, AVAIL_DATE, AVAIL_SLOT, DAY_START_SLOT, DAY_END_SLOT,
 )
 
 _OUTSIDE_DATE = (date.today() + timedelta(days=90)).isoformat()
@@ -11,28 +10,14 @@ _OUTSIDE_EARLY_DATE = (date.today() - timedelta(days=1)).isoformat()
 
 # ── create (ephemeral) ────────────────────────────────────────────────────────
 
-def test_submit_ephemeral_returns_201(client, event_id, avail_items):
+def test_submit_ephemeral(client, event_id, avail_items):
     res = client.post(f"/api/events/{event_id}/submissions", json={
         "name": "Alice", "availability": avail_items,
     })
     assert res.status_code == 201
-
-
-def test_submit_ephemeral_returns_edit_token(client, event_id, avail_items):
-    res = client.post(f"/api/events/{event_id}/submissions", json={
-        "name": "Alice", "availability": avail_items,
-    })
     data = res.json()
-    assert "edit_token" in data
-    assert data["edit_token"] is not None
-    assert len(data["edit_token"]) > 20
-
-
-def test_submit_ephemeral_returns_submission_id(client, event_id, avail_items):
-    res = client.post(f"/api/events/{event_id}/submissions", json={
-        "name": "Alice", "availability": avail_items,
-    })
-    assert res.json()["submission_id"] is not None
+    assert data["submission_id"] and len(data["edit_token"]) > 20
+    assert data["session_token"] is None
 
 
 # ── create (account-based) ────────────────────────────────────────────────────
@@ -73,6 +58,22 @@ def test_submit_inline_register_null_edit_token(client, event_id, avail_items):
     })
     assert res.status_code == 201
     assert res.json()["edit_token"] is None
+
+
+def test_submit_inline_register_signs_the_new_account_in(client, event_id, avail_items):
+    res = client.post(f"/api/events/{event_id}/submissions", json={
+        "name": "signedin",
+        "availability": avail_items,
+        "register": True,
+        "email": "signedin@example.com",
+        "passphrase": "strongpassword1",
+    })
+    token = res.json()["session_token"]
+    assert token
+    # The session works: the new account can read back its own answer.
+    me = client.get(f"/api/events/{event_id}/submissions/me",
+                    headers={"X-Session-Token": token})
+    assert me.status_code == 200 and me.json()["availability"]
 
 
 def test_submit_inline_register_weak_passphrase_rejected(client, event_id, avail_items):
@@ -135,7 +136,7 @@ def test_same_name_different_events_allowed(client, avail_items):
         r = client.post("/api/events", json={
             "title": "Evt", "timezone": "UTC",
             "window_start": WIN_START, "window_end": WIN_END,
-            "day_start_hour": DAY_START, "day_end_hour": DAY_END,
+            "day_start_slot": DAY_START_SLOT, "day_end_slot": DAY_END_SLOT,
         })
         return r.json()["event_id"]
 
@@ -157,7 +158,7 @@ def test_same_name_different_events_allowed(client, avail_items):
 def test_submit_date_outside_window_rejected(client, event_id):
     res = client.post(f"/api/events/{event_id}/submissions", json={
         "name": "Alice",
-        "availability": [{"date": _OUTSIDE_DATE, "hour": AVAIL_HOUR, "status": "yes"}],
+        "availability": [{"date": _OUTSIDE_DATE, "slot": AVAIL_SLOT, "status": "yes"}],
     })
     assert res.status_code == 422
 
@@ -165,23 +166,23 @@ def test_submit_date_outside_window_rejected(client, event_id):
 def test_submit_date_before_window_rejected(client, event_id):
     res = client.post(f"/api/events/{event_id}/submissions", json={
         "name": "Alice",
-        "availability": [{"date": _OUTSIDE_EARLY_DATE, "hour": AVAIL_HOUR, "status": "yes"}],
+        "availability": [{"date": _OUTSIDE_EARLY_DATE, "slot": AVAIL_SLOT, "status": "yes"}],
     })
     assert res.status_code == 422
 
 
-def test_submit_hour_below_day_start_rejected(client, event_id):
+def test_submit_slot_below_day_start_rejected(client, event_id):
     res = client.post(f"/api/events/{event_id}/submissions", json={
         "name": "Alice",
-        "availability": [{"date": AVAIL_DATE, "hour": DAY_START - 1, "status": "yes"}],
+        "availability": [{"date": AVAIL_DATE, "slot": DAY_START_SLOT - 1, "status": "yes"}],
     })
     assert res.status_code == 422
 
 
-def test_submit_hour_at_or_above_day_end_rejected(client, event_id):
+def test_submit_slot_at_or_above_day_end_rejected(client, event_id):
     res = client.post(f"/api/events/{event_id}/submissions", json={
         "name": "Alice",
-        "availability": [{"date": AVAIL_DATE, "hour": DAY_END, "status": "yes"}],
+        "availability": [{"date": AVAIL_DATE, "slot": DAY_END_SLOT, "status": "yes"}],
     })
     assert res.status_code == 422
 
@@ -189,7 +190,7 @@ def test_submit_hour_at_or_above_day_end_rejected(client, event_id):
 def test_submit_invalid_status_rejected(client, event_id):
     res = client.post(f"/api/events/{event_id}/submissions", json={
         "name": "Alice",
-        "availability": [{"date": AVAIL_DATE, "hour": AVAIL_HOUR, "status": "meh"}],
+        "availability": [{"date": AVAIL_DATE, "slot": AVAIL_SLOT, "status": "meh"}],
     })
     assert res.status_code == 422
 
@@ -201,16 +202,24 @@ def test_submit_empty_availability_allowed(client, event_id):
     assert res.status_code == 201
 
 
-def test_submit_all_three_statuses(client, event_id):
+def test_submit_both_statuses(client, event_id):
     items = [
-        {"date": AVAIL_DATE, "hour": AVAIL_HOUR, "status": "yes"},
-        {"date": AVAIL_DATE, "hour": AVAIL_HOUR + 1, "status": "maybe"},
-        {"date": AVAIL_DATE, "hour": AVAIL_HOUR + 2, "status": "no"},
+        {"date": AVAIL_DATE, "slot": AVAIL_SLOT, "status": "yes"},
+        {"date": AVAIL_DATE, "slot": AVAIL_SLOT + 1, "status": "maybe"},
     ]
     res = client.post(f"/api/events/{event_id}/submissions", json={
         "name": "Alice", "availability": items,
     })
     assert res.status_code == 201
+
+
+def test_submit_no_status_rejected(client, event_id):
+    # "no" is no longer a valid availability status
+    res = client.post(f"/api/events/{event_id}/submissions", json={
+        "name": "Alice",
+        "availability": [{"date": AVAIL_DATE, "slot": AVAIL_SLOT, "status": "no"}],
+    })
+    assert res.status_code == 422
 
 
 def test_submit_event_not_found(client, avail_items):
@@ -220,15 +229,6 @@ def test_submit_event_not_found(client, avail_items):
     assert res.status_code == 404
 
 
-def test_submit_expired_event_rejected(client, event_id, avail_items):
-    expire_event(event_id)
-    res = client.post(f"/api/events/{event_id}/submissions", json={
-        "name": "Alice", "availability": avail_items,
-    })
-    assert res.status_code == 410
-
-
-# ── update ────────────────────────────────────────────────────────────────────
 
 def test_update_with_edit_token(client, event_id, avail_items):
     sub = client.post(f"/api/events/{event_id}/submissions", json={
@@ -236,7 +236,7 @@ def test_update_with_edit_token(client, event_id, avail_items):
     }).json()
     edit_token = sub["edit_token"]
 
-    new_items = [{"date": AVAIL_DATE, "hour": AVAIL_HOUR + 1, "status": "maybe"}]
+    new_items = [{"date": AVAIL_DATE, "slot": AVAIL_SLOT + 1, "status": "maybe"}]
     res = client.put(
         f"/api/events/{event_id}/submissions",
         json={"availability": new_items},
@@ -251,7 +251,7 @@ def test_update_replaces_availability(client, event_id, avail_items):
     }).json()
     edit_token = sub["edit_token"]
 
-    new_items = [{"date": AVAIL_DATE, "hour": AVAIL_HOUR + 1, "status": "no"}]
+    new_items = [{"date": AVAIL_DATE, "slot": AVAIL_SLOT + 1, "status": "maybe"}]
     client.put(
         f"/api/events/{event_id}/submissions",
         json={"availability": new_items},
@@ -263,8 +263,8 @@ def test_update_replaces_availability(client, event_id, avail_items):
         headers={"X-Edit-Token": edit_token},
     ).json()
     assert len(me["availability"]) == 1
-    assert me["availability"][0]["hour"] == AVAIL_HOUR + 1
-    assert me["availability"][0]["status"] == "no"
+    assert me["availability"][0]["slot"] == AVAIL_SLOT + 1
+    assert me["availability"][0]["status"] == "maybe"
 
 
 def test_update_with_session_token(client, event_id, session_token, avail_items):
@@ -273,7 +273,7 @@ def test_update_with_session_token(client, event_id, session_token, avail_items)
         json={"name": "testuser", "availability": avail_items},
         headers={"X-Session-Token": session_token},
     )
-    new_items = [{"date": AVAIL_DATE, "hour": AVAIL_HOUR, "status": "maybe"}]
+    new_items = [{"date": AVAIL_DATE, "slot": AVAIL_SLOT, "status": "maybe"}]
     res = client.put(
         f"/api/events/{event_id}/submissions",
         json={"availability": new_items},
@@ -360,3 +360,19 @@ def test_get_my_submission_no_submission_for_session(client, event_id, session_t
         headers={"X-Session-Token": session_token},
     )
     assert res.status_code == 404
+
+
+# ── archived events ───────────────────────────────────────────────────────────
+
+def test_archived_event_rejects_reading_and_withdrawing(client, event_id, admin_token,
+                                                        avail_items):
+    edit_token = client.post(f"/api/events/{event_id}/submissions", json={
+        "name": "Alice", "availability": avail_items,
+    }).json()["edit_token"]
+    assert client.post(f"/api/events/{event_id}/archive",
+                       headers={"X-Admin-Token": admin_token}).status_code == 200
+    headers = {"X-Edit-Token": edit_token}
+    assert client.get(f"/api/events/{event_id}/submissions/me",
+                      headers=headers).status_code == 410
+    assert client.delete(f"/api/events/{event_id}/submissions",
+                         headers=headers).status_code == 410

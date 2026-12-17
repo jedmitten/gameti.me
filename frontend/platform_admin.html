@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Gameti.me — Platform Admin</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <header class="app-header">
+    <a href="/" class="app-title">Gameti.me</a>
+    <span class="version-badge">admin</span>
+  </header>
+  <main class="container" style="padding-top:1.5rem; padding-bottom:4rem">
+    <div x-data="platformAdmin()" x-init="init()">
+
+      <!-- Checking session -->
+      <div x-show="checking" style="text-align:center; padding:3rem 0">
+        <span class="spinner-dark"></span>
+        <p class="text-muted mt-2">Loading…</p>
+      </div>
+
+      <!-- Login (not an admin session) -->
+      <div x-show="!checking && !isAdmin">
+        <div class="card" style="max-width:420px;margin:0 auto">
+          <h1 style="font-size:1.4rem;font-weight:700;margin-bottom:.35rem">Platform Admin</h1>
+          <p class="text-muted text-sm mb-3">Sign in with your platform admin account.</p>
+          <div x-show="loginError" class="alert alert-error mb-2" x-text="loginError"></div>
+          <div class="form-group">
+            <label for="pa-user">Username</label>
+            <input id="pa-user" type="text" class="input" x-model="loginUsername" @keydown.enter="login()">
+          </div>
+          <div class="form-group">
+            <label for="pa-pass">Passphrase</label>
+            <input id="pa-pass" type="password" class="input" x-model="loginPassphrase" @keydown.enter="login()">
+          </div>
+          <button class="btn btn-primary btn-full" :disabled="loginLoading || !loginUsername.trim() || !loginPassphrase.trim()" @click="login()">
+            <span x-show="loginLoading" class="spinner"></span>
+            <span x-text="loginLoading ? 'Signing in…' : 'Sign in'"></span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Dashboard -->
+      <div x-show="!checking && isAdmin">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem;margin-bottom:1rem">
+          <h1 style="font-size:1.4rem;font-weight:700">Platform Admin</h1>
+          <button class="btn btn-secondary btn-sm" @click="logout()">Lock dashboard</button>
+        </div>
+
+        <div class="tabs" style="margin-bottom:1rem">
+          <button class="tab-btn" :class="tab==='events'?'active':''" @click="tab='events'">Events</button>
+          <button class="tab-btn" :class="tab==='users'?'active':''" @click="tab='users'">Users</button>
+        </div>
+
+        <!-- Events tab -->
+        <div x-show="tab==='events'">
+          <div class="card mb-2">
+            <div style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:center">
+              <input type="text" class="input" style="flex:1;min-width:180px" placeholder="Filter by title, description or ID…" x-model="eventSearch">
+              <button class="btn btn-secondary btn-sm" :disabled="eventsLoading" @click="loadEvents()">Refresh</button>
+            </div>
+            <p class="text-xs text-muted mt-1">Event titles and individual responses are never shown here — moderation acts on metadata only.</p>
+          </div>
+
+          <div x-show="eventError" class="alert alert-error mb-2" x-text="eventError"></div>
+          <div x-show="eventsLoading" class="text-muted text-sm" style="padding:1rem 0">Loading events…</div>
+
+          <div x-show="!eventsLoading">
+            <template x-for="ev in filteredEvents" :key="ev.id">
+              <div class="card mb-2" :style="ev.deleted ? 'opacity:.7;border:1.5px solid var(--no-light)' : ''">
+                <div style="display:flex;justify-content:space-between;gap:.75rem;flex-wrap:wrap;align-items:flex-start">
+                  <div style="min-width:0">
+                    <div style="font-weight:600" x-text="ev.title || '(untitled)'"></div>
+                    <div x-show="ev.description" class="text-muted text-sm" style="margin:.15rem 0 .3rem" x-text="ev.description"></div>
+                    <div style="font-family:var(--mono);font-size:.8rem;word-break:break-all;color:var(--text-muted)" x-text="ev.id"></div>
+                    <div class="text-xs text-muted mt-1">
+                      <span x-text="fmtDate(ev.window_start) + ' → ' + fmtDate(ev.window_end)"></span>
+                      · <span x-text="ev.respondent_count + ' respondents'"></span>
+                      <span x-show="ev.deleted" style="color:#991b1b;font-weight:600"> · DELETED</span>
+                    </div>
+                  </div>
+                  <div style="display:flex;gap:.4rem;flex-wrap:wrap">
+                    <a :href="'/e/' + ev.id" target="_blank" class="btn btn-secondary btn-sm">Open</a>
+                    <button x-show="!ev.deleted" class="btn btn-danger btn-sm" :disabled="busyEvent===ev.id" @click="setEventDeleted(ev, true)">Delete</button>
+                    <button x-show="ev.deleted" class="btn btn-primary btn-sm" :disabled="busyEvent===ev.id" @click="setEventDeleted(ev, false)">Restore</button>
+                  </div>
+                </div>
+              </div>
+            </template>
+            <div x-show="filteredEvents.length === 0" class="text-muted text-sm">No events.</div>
+          </div>
+        </div>
+
+        <!-- Users tab -->
+        <div x-show="tab==='users'">
+          <div class="card">
+            <h2 style="font-size:1rem;font-weight:600;margin-bottom:.5rem">Moderate a user</h2>
+            <p class="text-xs text-muted mb-2">Act by username. User emails and other accounts' details are never shown.</p>
+
+            <div x-show="userError" class="alert alert-error" x-text="userError"></div>
+            <div x-show="userMsg" class="alert alert-success" x-text="userMsg"></div>
+
+            <div class="form-group">
+              <label for="pa-username">Username</label>
+              <input id="pa-username" type="text" class="input" placeholder="username to moderate" x-model="userName">
+            </div>
+
+            <div class="form-group">
+              <label for="pa-newpass">New passphrase <span class="text-xs text-muted" style="text-transform:none;font-weight:400">(for reset)</span></label>
+              <input id="pa-newpass" type="text" class="input" placeholder="temporary passphrase (min 8 chars)" x-model="userNewPass">
+            </div>
+
+            <div style="display:flex;gap:.5rem;flex-wrap:wrap">
+              <button class="btn btn-primary" :disabled="userLoading || !userName.trim() || !userNewPass.trim()" @click="resetPassphrase()">
+                <span x-show="userLoading" class="spinner"></span> Reset passphrase
+              </button>
+            </div>
+
+            <div style="margin-top:1.25rem;padding-top:1rem;border-top:1px solid var(--border)">
+              <h3 style="font-size:.8rem;font-weight:700;color:#991b1b;margin-bottom:.35rem">Delete account</h3>
+              <template x-if="!showUserDeleteConfirm">
+                <button class="btn btn-danger btn-sm" :disabled="!userName.trim()" @click="showUserDeleteConfirm=true">Delete this account</button>
+              </template>
+              <template x-if="showUserDeleteConfirm">
+                <div>
+                  <div class="alert alert-error mb-2">Permanently delete <strong x-text="userName"></strong>? Their responses are detached (counts preserved).</div>
+                  <div style="display:flex;gap:.5rem;flex-wrap:wrap">
+                    <button class="btn btn-danger btn-sm" :disabled="userLoading" @click="deleteUser()">
+                      <span x-show="userLoading" class="spinner"></span> Yes, delete
+                    </button>
+                    <button class="btn btn-secondary btn-sm" :disabled="userLoading" @click="showUserDeleteConfirm=false">Cancel</button>
+                  </div>
+                </div>
+              </template>
+            </div>
+          </div>
+        </div>
+
+      </div><!-- end dashboard -->
+    </div>
+  </main>
+  <script defer src="/static/alpine.min.js" integrity="sha384-pb6hrQvo4s23cEUFtj0CZkzGE3jyK3pj26RIupXXxhSrrcUA/Cn0lZgcCrGH0t6L" crossorigin="anonymous"></script>
+  <script src="/static/util.js"></script>
+  <script src="/static/platform_admin.js"></script>
+  <script src="/static/version.js"></script>
+</body>
+</html>

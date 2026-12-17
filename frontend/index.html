@@ -32,7 +32,7 @@
               <div class="form-group">
                 <label for="event-title">Title</label>
                 <input id="event-title" type="text" class="input"
-                  placeholder="e.g. Team dinner, Kickoff meeting…"
+                  placeholder="e.g. L5R session 12, Friday one-shot…"
                   x-model="title" maxlength="200" autofocus>
               </div>
               <div class="form-group" style="margin-bottom:0">
@@ -40,6 +40,21 @@
                 <textarea id="event-desc" class="input"
                   placeholder="Anything respondents should know…"
                   x-model="description" maxlength="1000" rows="2"></textarea>
+              </div>
+            </div>
+
+            <!-- Named or anonymous: fixed once created, since people answer under it -->
+            <div class="card">
+              <div class="form-group" style="margin-bottom:0">
+                <label>Who sees what</label>
+                <label class="flex gap-1 items-center text-sm" style="cursor:pointer;text-transform:none;font-weight:400">
+                  <input type="radio" name="show-names" :value="true" x-model.boolean="showNames">
+                  <span><strong>Show who answered</strong> (best for game groups): everyone sees each other's names and times.</span>
+                </label>
+                <label class="flex gap-1 items-center text-sm mt-1" style="cursor:pointer;text-transform:none;font-weight:400">
+                  <input type="radio" name="show-names" :value="false" x-model.boolean="showNames">
+                  <span><strong>Keep answers anonymous</strong>: only totals are shown, never names.</span>
+                </label>
               </div>
             </div>
 
@@ -54,7 +69,7 @@
                     <option value="America/Denver">Mountain — America/Denver</option>
                     <option value="America/Los_Angeles">Pacific — America/Los_Angeles</option>
                     <option value="America/Anchorage">Alaska</option>
-                    <option value="America/Honolulu">Hawaii</option>
+                    <option value="Pacific/Honolulu">Hawaii</option>
                     <option value="America/Toronto">Toronto</option>
                     <option value="America/Vancouver">Vancouver</option>
                     <option value="America/Sao_Paulo">São Paulo</option>
@@ -157,8 +172,8 @@
                   @touchstart.prevent="trackClick($event)">
                   <div class="time-range-fill" id="time-fill"></div>
                   <div class="time-range-inner" id="time-inner">
-                    <template x-for="h in 24" :key="h">
-                      <div class="time-segment" :class="isInRange(h-1) ? 'in-range' : ''"></div>
+                    <template x-for="s in 48" :key="s">
+                      <div class="time-segment" :class="isInRange(s-1) ? 'in-range' : ''"></div>
                     </template>
                   </div>
                 </div>
@@ -167,13 +182,13 @@
                     :class="dragging === 'start' ? 'dragging' : ''"
                     @mousedown.stop="startDrag('start', $event)"
                     @touchstart.stop.prevent="startDrag('start', $event)"
-                    x-text="formatHour(day_start_hour)"></div>
-                  <span class="time-between-label" x-text="day_end_hour - day_start_hour + ' hrs'"></span>
+                    x-text="formatSlot(day_start_slot)"></div>
+                  <span class="time-between-label" x-text="slotRangeLabel"></span>
                   <div class="time-handle-pill" id="handle-end"
                     :class="dragging === 'end' ? 'dragging' : ''"
                     @mousedown.stop="startDrag('end', $event)"
                     @touchstart.stop.prevent="startDrag('end', $event)"
-                    x-text="formatHour(day_end_hour)"></div>
+                    x-text="formatSlot(day_end_slot)"></div>
                 </div>
               </div>
             </div>
@@ -215,7 +230,7 @@
               <svg class="preview-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
                 <circle cx="8" cy="8" r="6"/><line x1="8" y1="4" x2="8" y2="8"/><line x1="8" y1="8" x2="11" y2="10"/>
               </svg>
-              <span class="preview-val" x-text="formatHour(day_start_hour) + ' – ' + formatHour(day_end_hour)"></span>
+              <span class="preview-val" x-text="formatSlot(day_start_slot) + ' – ' + formatSlot(day_end_slot)"></span>
             </div>
 
             <div class="preview-row">
@@ -269,12 +284,16 @@
               <span class="confirm-val" x-text="description"></span>
             </div>
             <div class="confirm-row">
+              <span class="confirm-key">Answers</span>
+              <span class="confirm-val" x-text="showNames ? 'Named: everyone sees who answered' : 'Anonymous: totals only'"></span>
+            </div>
+            <div class="confirm-row">
               <span class="confirm-key">Date range</span>
               <span class="confirm-val" x-text="fmtDate(window_start) + ' → ' + fmtDate(window_end) + ' (' + rangeDays + ' days)'"></span>
             </div>
             <div class="confirm-row">
               <span class="confirm-key">Daily hours</span>
-              <span class="confirm-val" x-text="formatHour(day_start_hour) + ' – ' + formatHour(day_end_hour)"></span>
+              <span class="confirm-val" x-text="formatSlot(day_start_slot) + ' – ' + formatSlot(day_end_slot)"></span>
             </div>
             <div class="confirm-row">
               <span class="confirm-key">Timezone</span>
@@ -303,12 +322,11 @@
       <!-- SUCCESS STEP -->
       <div x-show="step === 'success'" x-cloak>
         <div style="max-width:520px;margin:0 auto">
-          <div class="alert alert-success mb-2">Event created!</div>
+          <div class="alert alert-success mb-2">🎉 Your game is ready. Send this link to your players:</div>
 
           <div class="card">
             <div class="form-group">
               <label>Share URL</label>
-              <p class="text-xs text-muted mb-1">Send this to everyone you want responses from.</p>
               <div class="token-row">
                 <div class="token-box" style="flex:1" x-text="result && result.share_url"></div>
                 <button class="btn btn-secondary btn-sm copy-btn"
@@ -319,7 +337,7 @@
 
             <div class="form-group" style="margin-bottom:0">
               <label>Admin token</label>
-              <p class="text-xs text-muted mb-1">Keep this secret — it lets you manage and delete the event.</p>
+              <p class="text-xs text-muted mb-1">Lets you change or delete this event. Keep it secret. This browser remembers it; save a copy just in case.</p>
               <div class="token-row">
                 <div class="token-box" style="flex:1" x-text="result && result.admin_token"></div>
                 <button class="btn btn-secondary btn-sm copy-btn"
@@ -329,13 +347,9 @@
             </div>
           </div>
 
-          <div class="alert alert-warning mt-2">
-            &#9888; Save your admin token now — it will not be shown again.
-          </div>
-
           <a class="btn btn-primary btn-lg btn-full mt-2"
             :href="result && '/e/' + result.event_id">
-            View event →
+            Add my own times →
           </a>
         </div>
       </div>
@@ -344,6 +358,7 @@
   </main>
 
   <script defer src="/static/alpine.min.js" integrity="sha384-pb6hrQvo4s23cEUFtj0CZkzGE3jyK3pj26RIupXXxhSrrcUA/Cn0lZgcCrGH0t6L" crossorigin="anonymous"></script>
+  <script src="/static/util.js"></script>
   <script src="/static/create.js"></script>
   <script src="/static/version.js"></script>
   <script>

@@ -1,5 +1,5 @@
 """Tests for the aggregate results endpoint."""
-from tests.conftest import AVAIL_DATE, AVAIL_HOUR, DAY_START, WIN_START, WIN_END, DAY_END, expire_event
+from tests.conftest import AVAIL_DATE, AVAIL_SLOT, DAY_START_SLOT, WIN_START, WIN_END, DAY_END_SLOT
 from datetime import date, timedelta
 
 
@@ -24,7 +24,7 @@ def test_results_event_not_found(client):
 
 def test_results_single_submission(client, event_id):
     _submit(client, event_id, "Alice", [
-        {"date": AVAIL_DATE, "hour": AVAIL_HOUR, "status": "yes"},
+        {"date": AVAIL_DATE, "slot": AVAIL_SLOT, "status": "yes"},
     ])
     res = client.get(f"/api/events/{event_id}/results")
     data = res.json()
@@ -32,15 +32,14 @@ def test_results_single_submission(client, event_id):
     assert len(data["slots"]) == 1
     slot = data["slots"][0]
     assert slot["date"] == AVAIL_DATE
-    assert slot["hour"] == AVAIL_HOUR
+    assert slot["slot"] == AVAIL_SLOT
     assert slot["yes"] == 1
     assert slot["maybe"] == 0
-    assert slot["no"] == 0
 
 
 def test_results_score_formula_yes(client, event_id):
     _submit(client, event_id, "Alice", [
-        {"date": AVAIL_DATE, "hour": AVAIL_HOUR, "status": "yes"},
+        {"date": AVAIL_DATE, "slot": AVAIL_SLOT, "status": "yes"},
     ])
     slot = client.get(f"/api/events/{event_id}/results").json()["slots"][0]
     assert slot["score"] == 2  # yes * 2
@@ -48,32 +47,22 @@ def test_results_score_formula_yes(client, event_id):
 
 def test_results_score_formula_maybe(client, event_id):
     _submit(client, event_id, "Alice", [
-        {"date": AVAIL_DATE, "hour": AVAIL_HOUR, "status": "maybe"},
+        {"date": AVAIL_DATE, "slot": AVAIL_SLOT, "status": "maybe"},
     ])
     slot = client.get(f"/api/events/{event_id}/results").json()["slots"][0]
     assert slot["score"] == 1  # maybe * 1
 
 
-def test_results_score_formula_no(client, event_id):
-    _submit(client, event_id, "Alice", [
-        {"date": AVAIL_DATE, "hour": AVAIL_HOUR, "status": "no"},
-    ])
-    slot = client.get(f"/api/events/{event_id}/results").json()["slots"][0]
-    assert slot["score"] == -2  # no * -2
-
-
 def test_results_score_formula_mixed(client, event_id):
-    # 2 yes (score +4), 1 maybe (+1), 1 no (-2) = 3
-    _submit(client, event_id, "Alice", [{"date": AVAIL_DATE, "hour": AVAIL_HOUR, "status": "yes"}])
-    _submit(client, event_id, "Bob",   [{"date": AVAIL_DATE, "hour": AVAIL_HOUR, "status": "yes"}])
-    _submit(client, event_id, "Carol", [{"date": AVAIL_DATE, "hour": AVAIL_HOUR, "status": "maybe"}])
-    _submit(client, event_id, "Dave",  [{"date": AVAIL_DATE, "hour": AVAIL_HOUR, "status": "no"}])
+    # 2 yes (score +4), 1 maybe (+1) = 5
+    _submit(client, event_id, "Alice", [{"date": AVAIL_DATE, "slot": AVAIL_SLOT, "status": "yes"}])
+    _submit(client, event_id, "Bob",   [{"date": AVAIL_DATE, "slot": AVAIL_SLOT, "status": "yes"}])
+    _submit(client, event_id, "Carol", [{"date": AVAIL_DATE, "slot": AVAIL_SLOT, "status": "maybe"}])
 
     slot = client.get(f"/api/events/{event_id}/results").json()["slots"][0]
     assert slot["yes"] == 2
     assert slot["maybe"] == 1
-    assert slot["no"] == 1
-    assert slot["score"] == 4 + 1 - 2  # 3
+    assert slot["score"] == 4 + 1  # 5
 
 
 def test_results_respondent_count(client, event_id, avail_items):
@@ -87,29 +76,23 @@ def test_results_respondent_count(client, event_id, avail_items):
 def test_results_sorted_by_score_desc(client, event_id):
     date2 = (date.fromisoformat(AVAIL_DATE) + timedelta(days=1)).isoformat()
     _submit(client, event_id, "Alice", [
-        {"date": AVAIL_DATE, "hour": AVAIL_HOUR, "status": "no"},    # score -2
-        {"date": date2,      "hour": AVAIL_HOUR, "status": "yes"},   # score  2
+        {"date": AVAIL_DATE, "slot": AVAIL_SLOT, "status": "maybe"},  # score 1
+        {"date": date2,      "slot": AVAIL_SLOT, "status": "yes"},    # score 2
     ])
     slots = client.get(f"/api/events/{event_id}/results").json()["slots"]
     assert slots[0]["score"] >= slots[-1]["score"]
     assert slots[0]["date"] == date2
 
 
-def test_results_multiple_hours_per_day(client, event_id):
+def test_results_multiple_slots_per_day(client, event_id):
     _submit(client, event_id, "Alice", [
-        {"date": AVAIL_DATE, "hour": AVAIL_HOUR,     "status": "yes"},
-        {"date": AVAIL_DATE, "hour": AVAIL_HOUR + 1, "status": "maybe"},
-        {"date": AVAIL_DATE, "hour": AVAIL_HOUR + 2, "status": "no"},
+        {"date": AVAIL_DATE, "slot": AVAIL_SLOT,     "status": "yes"},
+        {"date": AVAIL_DATE, "slot": AVAIL_SLOT + 1, "status": "maybe"},
+        {"date": AVAIL_DATE, "slot": AVAIL_SLOT + 2, "status": "yes"},
     ])
     data = client.get(f"/api/events/{event_id}/results").json()
     assert len(data["slots"]) == 3
 
-
-def test_results_returns_410_for_expired_event(client, event_id, avail_items):
-    _submit(client, event_id, "Alice", avail_items)
-    expire_event(event_id)
-    res = client.get(f"/api/events/{event_id}/results")
-    assert res.status_code == 410
 
 
 def test_results_independent_per_event(client, avail_items):
@@ -117,7 +100,7 @@ def test_results_independent_per_event(client, avail_items):
         r = client.post("/api/events", json={
             "title": "Evt", "timezone": "UTC",
             "window_start": WIN_START, "window_end": WIN_END,
-            "day_start_hour": DAY_START, "day_end_hour": DAY_END,
+            "day_start_slot": DAY_START_SLOT, "day_end_slot": DAY_END_SLOT,
         })
         return r.json()["event_id"]
 

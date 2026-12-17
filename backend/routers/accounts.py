@@ -17,44 +17,20 @@ from ..crypto import (
     hash_token,
     hmac_username,
     verify_passphrase,
-    verify_token,
 )
 from ..database import get_db
 from ..email_service import send_recovery_email
 from ..limiter import limiter
+from ..sessions import create_session, get_session_account
 from ..timeutil import validate_email, validate_username
 
 router = APIRouter(tags=["accounts"])
 
-_SESSION_LIFETIME_DAYS = 7
-
-
-async def _get_session_account(token: str, db) -> dict:
-    token_hash = hash_token(token)
-    async with db.execute(
-        "SELECT account_id, expires_at FROM account_sessions WHERE token_hash = ?",
-        (token_hash,),
-    ) as cursor:
-        session = await cursor.fetchone()
-
-    if session is None:
-        raise HTTPException(status_code=401, detail="Invalid or expired session token")
-
-    expiry = datetime.fromisoformat(session["expires_at"])
-    if expiry.tzinfo is None:
-        expiry = expiry.replace(tzinfo=timezone.utc)
-    if datetime.now(tz=timezone.utc) > expiry:
-        raise HTTPException(status_code=401, detail="Session expired")
-
-    async with db.execute(
-        "SELECT * FROM accounts WHERE id = ?", (session["account_id"],)
-    ) as cursor:
-        account = await cursor.fetchone()
-
-    if account is None:
-        raise HTTPException(status_code=401, detail="Account not found")
-
-    return account
+def _is_platform_admin_username(username_hmac: str) -> bool:
+    configured = settings.platform_admin_username.strip()
+    if not configured:
+        return False
+    return username_hmac == hmac_username(configured)
 
 
 class CheckUsernameRequest(BaseModel):
@@ -70,6 +46,11 @@ class RegisterRequest(BaseModel):
 class LoginRequest(BaseModel):
     username: str
     passphrase: str
+
+
+class UpdateAccountRequest(BaseModel):
+    email: Optional[str] = None
+    passphrase: Optional[str] = None
 
 
 class RecoveryRequest(BaseModel):
@@ -137,17 +118,10 @@ async def register(request: Request, body: RegisterRequest):
             ),
         )
 
-        session_token = generate_token()
-        session_token_hash = hash_token(session_token)
-        session_expires = (now + timedelta(days=_SESSION_LIFETIME_DAYS)).isoformat()
+        if _is_platform_admin_username(username_hmac):
+            await db.execute("UPDATE accounts SET is_admin=1 WHERE id=?", (account_id,))
 
-        await db.execute(
-            """
-            INSERT INTO account_sessions (token_hash, account_id, created_at, expires_at)
-            VALUES (?, ?, ?, ?)
-            """,
-            (session_token_hash, account_id, now.isoformat(), session_expires),
-        )
+        session_token = await create_session(db, account_id)
 
         await db.commit()
 
@@ -181,20 +155,12 @@ async def login(request: Request, body: LoginRequest):
             raise _bad_creds
 
         now = datetime.now(tz=timezone.utc)
-        session_token = generate_token()
-        session_token_hash = hash_token(session_token)
-        session_expires = (now + timedelta(days=_SESSION_LIFETIME_DAYS)).isoformat()
+        session_token = await create_session(db, account["id"])
 
+        # Promote to platform admin if this is the configured admin username
+        set_admin = ", is_admin=1" if _is_platform_admin_username(account["username_hmac"]) else ""
         await db.execute(
-            """
-            INSERT INTO account_sessions (token_hash, account_id, created_at, expires_at)
-            VALUES (?, ?, ?, ?)
-            """,
-            (session_token_hash, account["id"], now.isoformat(), session_expires),
-        )
-
-        await db.execute(
-            "UPDATE accounts SET last_seen=? WHERE id=?",
+            f"UPDATE accounts SET last_seen=?{set_admin} WHERE id=?",
             (now.isoformat(), account["id"]),
         )
 
@@ -223,7 +189,7 @@ async def logout_everywhere(
 ):
     """Revoke all sessions for the authenticated account."""
     async with get_db() as db:
-        account = await _get_session_account(x_session_token, db)
+        account = await get_session_account(x_session_token, db)
         await db.execute(
             "DELETE FROM account_sessions WHERE account_id = ?", (account["id"],)
         )
@@ -235,12 +201,69 @@ async def get_me(
     x_session_token: str = Header(alias="X-Session-Token"),
 ):
     async with get_db() as db:
-        account = await _get_session_account(x_session_token, db)
+        account = await get_session_account(x_session_token, db)
 
     return {
         "username": decrypt(account["username_enc"]),
         "has_email": account["email_enc"] is not None,
+        "is_admin": bool(account["is_admin"]),
     }
+
+
+@router.patch("/accounts/me")
+async def update_me(
+    body: UpdateAccountRequest,
+    x_session_token: str = Header(alias="X-Session-Token"),
+):
+    """Change email and/or passphrase for the authenticated account."""
+    async with get_db() as db:
+        account = await get_session_account(x_session_token, db)
+
+        updates: list[str] = []
+        params: list[str] = []
+
+        if body.email is not None:
+            email = validate_email(body.email)
+            updates.append("email_enc=?")
+            params.append(encrypt(email))
+
+        if body.passphrase is not None:
+            if len(body.passphrase) < 8:
+                raise HTTPException(status_code=422, detail="Passphrase must be at least 8 characters")
+            new_hash = await run_in_threadpool(hash_passphrase, body.passphrase)
+            updates.append("passphrase_hash=?")
+            params.append(new_hash)
+
+        if not updates:
+            raise HTTPException(status_code=422, detail="No fields to update")
+
+        params.append(account["id"])
+        await db.execute(f"UPDATE accounts SET {', '.join(updates)} WHERE id=?", params)
+
+        # A passphrase change revokes all other sessions (keeps the current one)
+        if body.passphrase is not None:
+            await db.execute(
+                "DELETE FROM account_sessions WHERE account_id=? AND token_hash != ?",
+                (account["id"], hash_token(x_session_token)),
+            )
+
+        await db.commit()
+
+    return {
+        "username": decrypt(account["username_enc"]),
+        "has_email": body.email is not None or account["email_enc"] is not None,
+    }
+
+
+@router.delete("/accounts/me", status_code=204)
+async def delete_me(
+    x_session_token: str = Header(alias="X-Session-Token"),
+):
+    """Delete the authenticated account. Past responses are detached (account_id → NULL)."""
+    async with get_db() as db:
+        account = await get_session_account(x_session_token, db)
+        await db.execute("DELETE FROM accounts WHERE id=?", (account["id"],))
+        await db.commit()
 
 
 @router.get("/accounts/me/events")
@@ -248,14 +271,14 @@ async def get_my_events(
     x_session_token: str = Header(alias="X-Session-Token"),
 ):
     async with get_db() as db:
-        account = await _get_session_account(x_session_token, db)
+        account = await get_session_account(x_session_token, db)
 
         async with db.execute(
             """
-            SELECT s.event_id, s.created_at as submitted_at, e.title_enc, e.expires_at
+            SELECT s.event_id, s.created_at as submitted_at, e.title_enc
             FROM submissions s
             JOIN events e ON e.id = s.event_id
-            WHERE s.account_id = ?
+            WHERE s.account_id = ? AND e.deleted_at IS NULL
             ORDER BY s.created_at DESC
             """,
             (account["id"],),
@@ -355,19 +378,7 @@ async def confirm_recovery(request: Request, body: RecoveryConfirmRequest):
             "DELETE FROM account_sessions WHERE account_id=?", (account["id"],)
         )
 
-        session_token = generate_token()
-        session_token_hash = hash_token(session_token)
-        session_expires = (
-            datetime.now(tz=timezone.utc) + timedelta(days=_SESSION_LIFETIME_DAYS)
-        ).isoformat()
-
-        await db.execute(
-            """
-            INSERT INTO account_sessions (token_hash, account_id, created_at, expires_at)
-            VALUES (?, ?, ?, ?)
-            """,
-            (session_token_hash, account["id"], now, session_expires),
-        )
+        session_token = await create_session(db, account["id"])
 
         await db.commit()
 

@@ -1,5 +1,6 @@
 import asyncio
 import os
+import sqlite3
 import tempfile
 from datetime import date, timedelta
 from pathlib import Path
@@ -8,7 +9,6 @@ from pathlib import Path
 _tmpdir = tempfile.mkdtemp()
 os.environ["DB_PATH"] = str(Path(_tmpdir) / "test.db")
 os.environ.setdefault("SECRET_KEY", "a" * 64)
-os.environ.setdefault("SITE_ADMIN_SECRET", "testadminsecret")
 os.environ.setdefault("BASE_URL", "http://testserver")
 os.environ["SMTP_HOST"] = ""  # always disable email in tests
 
@@ -27,29 +27,16 @@ _TODAY = date.today()
 WIN_START = (_TODAY + timedelta(days=1)).isoformat()
 WIN_END = (_TODAY + timedelta(days=60)).isoformat()
 AVAIL_DATE = (_TODAY + timedelta(days=5)).isoformat()
-DAY_START = 8
-DAY_END = 20
-AVAIL_HOUR = 10  # within [DAY_START, DAY_END)
+DAY_START_SLOT = 16  # 8:00am (30-min slots since midnight)
+DAY_END_SLOT = 40    # 8:00pm
+AVAIL_SLOT = 20      # 10:00am, within [DAY_START_SLOT, DAY_END_SLOT)
 
-SITE_ADMIN_SECRET = "testadminsecret"
 
 
 # ── helpers ──────────────────────────────────────────────────────────────────
 
 def run(coro):
     return asyncio.run(coro)
-
-
-def expire_event(event_id: str) -> None:
-    """Force an event to appear expired in the DB."""
-    async def _do():
-        async with get_db() as db:
-            await db.execute(
-                "UPDATE events SET expires_at=? WHERE id=?",
-                ("2020-01-01T00:00:00+00:00", event_id),
-            )
-            await db.commit()
-    run(_do())
 
 
 def set_recovery_token(account_id: str, token_hash: str, expires_iso: str) -> None:
@@ -86,27 +73,37 @@ def client():
 
 @pytest.fixture(autouse=True)
 def clean_db():
+    """Truncate between tests.
+
+    Pure unit tests never construct the TestClient, so the app lifespan — and
+    with it init_db — may not have run and the tables may not exist yet. That is
+    not a failure: there is simply nothing to clean.
+    """
     async def _truncate():
         async with get_db() as db:
-            await db.execute("DELETE FROM availability")
-            await db.execute("DELETE FROM submissions")
-            await db.execute("DELETE FROM account_sessions")
-            await db.execute("DELETE FROM events")
-            await db.execute("DELETE FROM accounts")
+            for table in ("availability", "submissions", "account_sessions", "events", "accounts"):
+                try:
+                    await db.execute(f"DELETE FROM {table}")
+                except sqlite3.OperationalError as exc:
+                    if "no such table" not in str(exc):
+                        raise
             await db.commit()
     run(_truncate())
 
 
 @pytest.fixture
 def event(client):
+    """An anonymous event: most of the suite guards the anonymous-mode promises.
+    Named events (the default for new events) have their own tests."""
     res = client.post("/api/events", json={
+        "show_names": False,
         "title": "Test Event",
         "description": "A test event",
         "timezone": "America/Chicago",
         "window_start": WIN_START,
         "window_end": WIN_END,
-        "day_start_hour": DAY_START,
-        "day_end_hour": DAY_END,
+        "day_start_slot": DAY_START_SLOT,
+        "day_end_slot": DAY_END_SLOT,
     })
     assert res.status_code == 201
     return res.json()
@@ -140,4 +137,4 @@ def session_token(account):
 
 @pytest.fixture
 def avail_items():
-    return [{"date": AVAIL_DATE, "hour": AVAIL_HOUR, "status": "yes"}]
+    return [{"date": AVAIL_DATE, "slot": AVAIL_SLOT, "status": "yes"}]

@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 from tests.conftest import (
     get_account_id_by_session, set_recovery_token, run,
-    WIN_START, WIN_END, DAY_START, DAY_END, AVAIL_DATE, AVAIL_HOUR,
+    WIN_START, WIN_END, DAY_START_SLOT, DAY_END_SLOT, AVAIL_DATE, AVAIL_SLOT,
 )
 from backend.database import get_db
 from backend.crypto import hash_token
@@ -204,8 +204,8 @@ def test_my_events_shows_participated_events(client, session_token, avail_items)
         "timezone": "UTC",
         "window_start": WIN_START,
         "window_end": WIN_END,
-        "day_start_hour": DAY_START,
-        "day_end_hour": DAY_END,
+        "day_start_slot": DAY_START_SLOT,
+        "day_end_slot": DAY_END_SLOT,
     }).json()
 
     client.post(

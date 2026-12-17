@@ -1,19 +1,10 @@
 """Shared time and input-validation utilities used across routers."""
 import re
-from datetime import datetime, timezone
 
 from fastapi import HTTPException
 
 # P2-15: use \A / \Z anchors — $ matches before trailing \n in Python
 _USERNAME_RE = re.compile(r"\A[a-zA-Z0-9_-]{3,50}\Z")
-
-
-def check_expired(expires_at: str) -> None:
-    expiry = datetime.fromisoformat(expires_at)
-    if expiry.tzinfo is None:
-        expiry = expiry.replace(tzinfo=timezone.utc)
-    if datetime.now(tz=timezone.utc) > expiry:
-        raise HTTPException(status_code=410, detail="Event has expired")
 
 
 def validate_username(username: str) -> str:

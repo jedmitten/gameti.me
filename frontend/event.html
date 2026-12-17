@@ -36,9 +36,6 @@
         <div class="card mb-3">
           <h1 style="font-size:1.75rem; font-weight:700; margin-bottom:.5rem;" x-text="event && event.title"></h1>
           <p class="text-muted" x-show="event && event.description" x-text="event && event.description"></p>
-          <p class="text-sm text-muted mt-1" x-show="event && event.expires_at">
-            Expires: <span x-text="event && event.expires_at ? new Date(event.expires_at).toLocaleDateString('en-US', {year:'numeric',month:'long',day:'numeric'}) : ''"></span>
-          </p>
         </div>
 
         <!-- Tabs -->
@@ -62,6 +59,9 @@
           <div x-show="submitStep === 'name'">
             <div class="card">
               <h2 style="font-size:1.1rem; font-weight:600; margin-bottom:1rem;">Who are you?</h2>
+              <p class="text-sm text-muted mb-2" x-text="event && event.show_names
+                ? 'Everyone with this link will see your name and times.'
+                : 'Your answers stay anonymous: only totals are shown, never names.'"></p>
 
               <!-- Already logged in -->
               <div x-show="sessionUsername">
@@ -132,7 +132,7 @@
 
             <!-- Instruction -->
             <div class="alert alert-info mb-2">
-              Click days to select them, then mark each hour as Yes / Maybe / No. Drag to select multiple days at once.
+              Tap or drag across the days you could play, then across times: once = ✅ yes, twice = 🤔 maybe, three times = clear. Blank means you can't.
             </div>
 
             <!-- Calendar -->
@@ -183,15 +183,22 @@
                   <span class="text-sm text-muted">Mark all:</span>
                   <button class="btn btn-sm" style="background:var(--color-yes-light);color:#166534;border:1px solid var(--color-yes)" @click="markAllDay(date,'yes')">Yes</button>
                   <button class="btn btn-sm" style="background:var(--color-maybe-light);color:#92400e;border:1px solid var(--color-maybe)" @click="markAllDay(date,'maybe')">Maybe</button>
-                  <button class="btn btn-sm" style="background:var(--color-no-light);color:#991b1b;border:1px solid var(--color-no)" @click="markAllDay(date,'no')">No</button>
                   <button class="btn btn-sm btn-secondary" @click="markAllDay(date,'unset')">Clear</button>
                 </div>
-                <div class="hour-grid">
-                  <template x-for="hour in availableHours" :key="hour">
+                <div class="hour-grid"
+                  @mousemove="slotPointerMove($event)"
+                  @mouseup.window="endSlotDrag()"
+                  @touchmove.prevent="slotPointerMove($event)"
+                  @touchend.window="endSlotDrag()">
+                  <template x-for="slot in availableSlots" :key="slot">
                     <div
-                      :class="getHourCellClass(date, hour)"
-                      @click="toggleHour(date, hour)"
-                      x-text="formatHour(hour)"
+                      :class="getSlotCellClass(date, slot)"
+                      :data-date="date"
+                      :data-slot="slot"
+                      @mousedown.prevent="startSlotDrag(date, slot)"
+                      @touchstart="startSlotDrag(date, slot)"
+                      @click="toggleSlot(date, slot)"
+                      x-text="formatSlot(slot)"
                     ></div>
                   </template>
                 </div>
@@ -203,9 +210,20 @@
               <p class="text-sm text-muted">
                 <span x-text="submissionSummary.days"></span> day(s) selected &nbsp;·&nbsp;
                 <span style="color:#166534; font-weight:600" x-text="submissionSummary.yes + ' yes'"></span>,
-                <span style="color:#92400e; font-weight:600" x-text="submissionSummary.maybe + ' maybe'"></span>,
-                <span style="color:#991b1b; font-weight:600" x-text="submissionSummary.no + ' no'"></span> slots
+                <span style="color:#92400e; font-weight:600" x-text="submissionSummary.maybe + ' maybe'"></span> slots
               </p>
+            </div>
+
+            <!-- GM: shown only in the event creator's browser -->
+            <div class="card mt-2" x-show="gmAdminToken">
+              <label class="flex gap-1 items-center text-sm" style="cursor:pointer">
+                <input type="checkbox" x-model="asGm">
+                <span x-show="event && event.show_names"><strong>I'm the GM for this game.</strong>
+                  Your name gets a GM badge, and every time shows whether the GM is free.</span>
+                <span x-show="!(event && event.show_names)"><strong>I'm the GM for this game.</strong>
+                  Everyone will see my availability next to the results, so the group can tell
+                  when the GM is free. Nobody else's answers are shown.</span>
+              </label>
             </div>
 
             <!-- Optional: Register -->
@@ -229,6 +247,9 @@
             <!-- Submit error -->
             <div x-show="submitError" class="alert alert-error mt-2" x-text="submitError"></div>
 
+            <!-- Withdraw error -->
+            <div x-show="withdrawError" class="alert alert-error mt-2" x-text="withdrawError"></div>
+
             <!-- Submit button -->
             <div class="mt-2">
               <button
@@ -237,8 +258,27 @@
                 @click="submit()"
               >
                 <span x-show="submitting" class="spinner"></span>
-                <span x-text="submitting ? 'Submitting...' : 'Submit Availability'"></span>
+                <span x-text="submitting ? 'Submitting...' : (hasExistingSubmission ? 'Update Availability' : 'Submit Availability')"></span>
               </button>
+            </div>
+
+            <!-- Withdraw (returning respondents) -->
+            <div class="mt-2" x-show="hasExistingSubmission" style="text-align:center">
+              <template x-if="!showWithdrawConfirm">
+                <button class="btn btn-ghost btn-sm" style="color:#991b1b" @click="showWithdrawConfirm = true">Withdraw my response</button>
+              </template>
+              <template x-if="showWithdrawConfirm">
+                <div class="card" style="border:1.5px solid var(--color-no-light)">
+                  <p class="text-sm mb-2">Remove your response from this event? This cannot be undone.</p>
+                  <div class="flex gap-2 items-center" style="justify-content:center;flex-wrap:wrap">
+                    <button class="btn btn-danger btn-sm" :disabled="withdrawing" @click="withdraw()">
+                      <span x-show="withdrawing" class="spinner"></span>
+                      <span x-text="withdrawing ? 'Withdrawing…' : 'Yes, withdraw'"></span>
+                    </button>
+                    <button class="btn btn-secondary btn-sm" :disabled="withdrawing" @click="showWithdrawConfirm = false">Cancel</button>
+                  </div>
+                </div>
+              </template>
             </div>
           </div>
 
@@ -246,30 +286,48 @@
           <div x-show="submitStep === 'done'">
             <div class="card">
               <div class="alert alert-success mb-3">
-                Your availability has been submitted!
+                🎲 You're in, <strong x-text="name || sessionUsername"></strong>! Your times are saved.
               </div>
 
-              <div x-show="editToken && !sessionUsername">
-                <div class="form-group">
-                  <label>Edit Token</label>
-                  <p class="text-sm text-muted mb-1">Save this token to update your response later.</p>
-                  <div class="token-row">
-                    <div class="token-box" style="flex:1" x-text="editToken"></div>
-                    <button
-                      class="btn btn-secondary btn-sm copy-btn"
-                      @click="copyEditToken()"
-                      x-text="copiedEdit ? 'Copied!' : 'Copy'"
-                    ></button>
-                  </div>
-                </div>
-                <div class="alert alert-warning">
-                  Save your edit token — you will need it to update your response.
-                </div>
-              </div>
+              <p class="text-sm text-muted" x-show="!sessionUsername">
+                This browser remembers your answer. Come back to this link anytime to change it.
+              </p>
 
               <div class="flex gap-2 items-center mt-2" style="flex-wrap:wrap">
-                <button class="btn btn-secondary" @click="switchTab('results')">See Results</button>
+                <button class="btn btn-primary" @click="switchTab('results')">See who else can play →</button>
                 <button class="btn btn-secondary" @click="resetSubmit()">Submit another response</button>
+              </div>
+
+              <div x-show="withdrawError" class="alert alert-error mt-2" x-text="withdrawError"></div>
+
+              <!-- Withdraw the response just submitted -->
+              <div class="mt-2" style="text-align:center">
+                <template x-if="!showWithdrawConfirm">
+                  <button class="btn btn-ghost btn-sm" style="color:#991b1b" @click="showWithdrawConfirm = true">Withdraw my response</button>
+                </template>
+                <template x-if="showWithdrawConfirm">
+                  <div>
+                    <p class="text-sm mb-1">Remove your response from this event?</p>
+                    <div class="flex gap-2 items-center" style="justify-content:center;flex-wrap:wrap">
+                      <button class="btn btn-danger btn-sm" :disabled="withdrawing" @click="withdraw()">
+                        <span x-show="withdrawing" class="spinner"></span>
+                        <span x-text="withdrawing ? 'Withdrawing…' : 'Yes, withdraw'"></span>
+                      </button>
+                      <button class="btn btn-secondary btn-sm" :disabled="withdrawing" @click="showWithdrawConfirm = false">Cancel</button>
+                    </div>
+                  </div>
+                </template>
+              </div>
+            </div>
+          </div>
+
+          <!-- STEP: withdrawn -->
+          <div x-show="submitStep === 'withdrawn'">
+            <div class="card">
+              <div class="alert alert-info mb-3">Your response has been withdrawn.</div>
+              <div class="flex gap-2 items-center" style="flex-wrap:wrap">
+                <button class="btn btn-primary" @click="resetSubmit()">Respond again</button>
+                <button class="btn btn-secondary" @click="switchTab('results')">See Results</button>
               </div>
             </div>
           </div>
@@ -291,7 +349,7 @@
             <!-- Summary -->
             <div class="results-summary">
               <div class="count-badge">
-                <strong x-text="results && results.respondent_count"></strong> respondent(s)
+                <strong x-text="results && (results.respondent_count === 1 ? '1 person has answered' : results.respondent_count + ' people have answered')"></strong><span x-show="results && results.respondents" x-text="results && results.respondents ? ': ' + results.respondents.map(n => n === results.gm_name ? n + ' (GM)' : n).join(', ') : ''"></span>
               </div>
             </div>
 
@@ -334,36 +392,39 @@
                 <span x-text="selectedResultDay ? formatDateLabel(selectedResultDay) : ''"></span>
               </h2>
               <div class="hour-grid">
-                <template x-for="slot in getDaySlots(selectedResultDay)" :key="slot.hour">
+                <template x-for="slot in getDaySlots(selectedResultDay)" :key="slot.slot">
                   <div style="min-width:120px; padding:.5rem .75rem; border:1px solid var(--color-border); border-radius:6px; background:white">
-                    <div style="font-weight:600; font-size:.85rem; margin-bottom:.3rem" x-text="formatHour(slot.hour)"></div>
+                    <div style="font-weight:600; font-size:.85rem; margin-bottom:.3rem" x-text="formatBlockRange(slot.slot, slot.slot)"></div>
                     <div class="flex gap-1" style="flex-wrap:wrap">
                       <span class="yes-badge" x-text="slot.yes + ' yes'"></span>
                       <span class="maybe-badge" x-text="slot.maybe + ' maybe'"></span>
-                      <span class="no-badge" x-text="slot.no + ' no'"></span>
+                      <span class="no-badge" x-show="slot.unavailable > 0" x-text="slot.unavailable + ' can\'t'"></span>
+                      <span :class="gmBadgeClass(slot.gm)" x-show="slot.gm" x-text="gmBadge(slot.gm)"></span>
                     </div>
+                    <div class="text-xs text-muted mt-1" x-show="slot.yes_names" x-text="namesLine(slot)"></div>
                   </div>
                 </template>
                 <div x-show="getDaySlots(selectedResultDay).length === 0" class="text-muted text-sm">No responses for this day yet.</div>
               </div>
             </div>
 
-            <!-- Top 5 slots -->
+            <!-- The most open times: options for the group, not a pick -->
             <div class="card" x-show="results && results.slots && results.slots.length > 0">
-              <h2 style="font-size:1rem; font-weight:600; margin-bottom:1rem;">Top Time Slots</h2>
+              <h2 style="font-size:1rem; font-weight:600; margin-bottom:1rem;">Most open times</h2>
               <ul class="slot-list">
-                <template x-for="(slot, idx) in topSlots" :key="slot.date + '-' + slot.hour">
+                <template x-for="slot in topSlots" :key="slot.date + '-' + slot.startSlot">
                   <li class="slot-item">
-                    <span class="slot-rank" x-text="'#' + (idx+1)"></span>
                     <span style="flex:1; font-weight:500; font-size:.9rem">
                       <span x-text="formatDateLabel(slot.date)"></span>
                       &nbsp;
-                      <span x-text="formatHour(slot.hour)"></span>
+                      <span x-text="formatBlockRange(slot.startSlot, slot.endSlot)"></span>
                     </span>
                     <span class="yes-badge" x-text="slot.yes + ' yes'"></span>
                     <span class="maybe-badge" x-text="slot.maybe + ' maybe'"></span>
-                    <span class="no-badge" x-text="slot.no + ' no'"></span>
-                    <span class="text-muted text-sm" x-text="'score: ' + slot.score"></span>
+                    <span class="no-badge" x-show="slot.unavailable > 0" x-text="slot.unavailable + ' can\'t'"></span>
+                    <span :class="gmBadgeClass(slot.gm)" x-show="slot.gm" x-text="gmBadge(slot.gm)"></span>
+                    <span class="yes-badge" x-show="results.respondent_count > 1 && slot.yes === results.respondent_count">🎉 everyone</span>
+                    <div class="text-xs text-muted" style="flex-basis:100%" x-show="slot.yes_names" x-text="namesLine(slot)"></div>
                   </li>
                 </template>
               </ul>
@@ -380,6 +441,7 @@
     </div>
   </main>
   <script defer src="/static/alpine.min.js" integrity="sha384-pb6hrQvo4s23cEUFtj0CZkzGE3jyK3pj26RIupXXxhSrrcUA/Cn0lZgcCrGH0t6L" crossorigin="anonymous"></script>
+  <script src="/static/util.js"></script>
   <script src="/static/event.js"></script>
   <script src="/static/version.js"></script>
 </body>

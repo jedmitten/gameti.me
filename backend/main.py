@@ -3,7 +3,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
@@ -12,7 +12,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from .config import settings
 from .database import init_db
 from .limiter import limiter
-from .routers import accounts, events, results, site_admin, submissions
+from .routers import accounts, events, platform_admin, results, submissions
 from .routers import healthz as healthz_router
 
 
@@ -38,7 +38,7 @@ app.add_middleware(
     allow_origins=[settings.base_url],
     allow_credentials=False,
     allow_methods=["GET", "POST", "PUT", "DELETE"],
-    allow_headers=["Content-Type", "X-Session-Token", "X-Edit-Token", "X-Admin-Token", "X-Site-Admin-Secret"],
+    allow_headers=["Content-Type", "X-Session-Token", "X-Edit-Token", "X-Admin-Token"],
 )
 
 
@@ -68,7 +68,7 @@ app.include_router(events.router, prefix="/api")
 app.include_router(submissions.router, prefix="/api")
 app.include_router(results.router, prefix="/api")
 app.include_router(accounts.router, prefix="/api")
-app.include_router(site_admin.router, prefix="/api")
+app.include_router(platform_admin.router, prefix="/api")
 
 FRONTEND = Path(__file__).parent.parent / "frontend"
 
@@ -93,3 +93,8 @@ async def admin_page(event_id: str):
 @app.get("/me")
 async def me_page():
     return FileResponse(FRONTEND / "me.html")
+
+
+@app.get("/platform-admin")
+async def platform_admin_page():
+    return FileResponse(FRONTEND / "platform_admin.html")

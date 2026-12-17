@@ -1,5 +1,5 @@
 """Tests for event creation, retrieval, deletion, and admin view."""
-from tests.conftest import WIN_START, WIN_END, DAY_START, DAY_END, AVAIL_DATE, AVAIL_HOUR, expire_event
+from tests.conftest import WIN_START, WIN_END, DAY_START_SLOT, DAY_END_SLOT, AVAIL_DATE, AVAIL_SLOT
 
 
 # ── create ───────────────────────────────────────────────────────────────────
@@ -10,8 +10,8 @@ def test_create_event_returns_three_fields(client):
         "timezone": "America/Chicago",
         "window_start": WIN_START,
         "window_end": WIN_END,
-        "day_start_hour": DAY_START,
-        "day_end_hour": DAY_END,
+        "day_start_slot": DAY_START_SLOT,
+        "day_end_slot": DAY_END_SLOT,
     })
     assert res.status_code == 201
     data = res.json()
@@ -27,8 +27,8 @@ def test_create_event_share_url_format(client):
         "timezone": "UTC",
         "window_start": WIN_START,
         "window_end": WIN_END,
-        "day_start_hour": 9,
-        "day_end_hour": 17,
+        "day_start_slot": 18,
+        "day_end_slot": 34,
     })
     assert res.status_code == 201
     data = res.json()
@@ -42,8 +42,8 @@ def test_create_event_with_description(client):
         "timezone": "UTC",
         "window_start": WIN_START,
         "window_end": WIN_END,
-        "day_start_hour": DAY_START,
-        "day_end_hour": DAY_END,
+        "day_start_slot": DAY_START_SLOT,
+        "day_end_slot": DAY_END_SLOT,
     })
     assert res.status_code == 201
     eid = res.json()["event_id"]
@@ -57,8 +57,8 @@ def test_create_event_without_description(client):
         "timezone": "UTC",
         "window_start": WIN_START,
         "window_end": WIN_END,
-        "day_start_hour": DAY_START,
-        "day_end_hour": DAY_END,
+        "day_start_slot": DAY_START_SLOT,
+        "day_end_slot": DAY_END_SLOT,
     })
     assert res.status_code == 201
     eid = res.json()["event_id"]
@@ -72,8 +72,8 @@ def test_create_event_empty_title_rejected(client):
         "timezone": "UTC",
         "window_start": WIN_START,
         "window_end": WIN_END,
-        "day_start_hour": DAY_START,
-        "day_end_hour": DAY_END,
+        "day_start_slot": DAY_START_SLOT,
+        "day_end_slot": DAY_END_SLOT,
     })
     assert res.status_code == 422
 
@@ -84,8 +84,8 @@ def test_create_event_title_too_long_rejected(client):
         "timezone": "UTC",
         "window_start": WIN_START,
         "window_end": WIN_END,
-        "day_start_hour": DAY_START,
-        "day_end_hour": DAY_END,
+        "day_start_slot": DAY_START_SLOT,
+        "day_end_slot": DAY_END_SLOT,
     })
     assert res.status_code == 422
 
@@ -96,8 +96,8 @@ def test_create_event_window_end_before_start_rejected(client):
         "timezone": "UTC",
         "window_start": WIN_END,
         "window_end": WIN_START,
-        "day_start_hour": DAY_START,
-        "day_end_hour": DAY_END,
+        "day_start_slot": DAY_START_SLOT,
+        "day_end_slot": DAY_END_SLOT,
     })
     assert res.status_code == 422
 
@@ -108,44 +108,44 @@ def test_create_event_equal_window_dates_allowed(client):
         "timezone": "UTC",
         "window_start": WIN_START,
         "window_end": WIN_START,
-        "day_start_hour": DAY_START,
-        "day_end_hour": DAY_END,
+        "day_start_slot": DAY_START_SLOT,
+        "day_end_slot": DAY_END_SLOT,
     })
     assert res.status_code == 201
 
 
-def test_create_event_equal_hours_rejected(client):
+def test_create_event_equal_slots_rejected(client):
     res = client.post("/api/events", json={
         "title": "Bad Hours",
         "timezone": "UTC",
         "window_start": WIN_START,
         "window_end": WIN_END,
-        "day_start_hour": 10,
-        "day_end_hour": 10,
+        "day_start_slot": 20,
+        "day_end_slot": 20,
     })
     assert res.status_code == 422
 
 
-def test_create_event_end_hour_less_than_start_rejected(client):
+def test_create_event_end_slot_less_than_start_rejected(client):
     res = client.post("/api/events", json={
         "title": "Bad Hours 2",
         "timezone": "UTC",
         "window_start": WIN_START,
         "window_end": WIN_END,
-        "day_start_hour": 15,
-        "day_end_hour": 10,
+        "day_start_slot": 30,
+        "day_end_slot": 20,
     })
     assert res.status_code == 422
 
 
-def test_create_event_start_hour_out_of_range(client):
+def test_create_event_start_slot_out_of_range(client):
     res = client.post("/api/events", json={
         "title": "OOB",
         "timezone": "UTC",
         "window_start": WIN_START,
         "window_end": WIN_END,
-        "day_start_hour": 23,  # max is 22
-        "day_end_hour": 23,
+        "day_start_slot": 47,  # max is 46
+        "day_end_slot": 48,
     })
     assert res.status_code == 422
 
@@ -163,7 +163,7 @@ def test_get_event_returns_all_fields(client, event):
     data = res.json()
     assert res.status_code == 200
     for field in ("id", "title", "description", "timezone", "window_start",
-                  "window_end", "day_start_hour", "day_end_hour", "created_at", "expires_at"):
+                  "window_end", "day_start_slot", "day_end_slot", "created_at"):
         assert field in data
 
 
@@ -171,11 +171,6 @@ def test_get_event_not_found(client):
     res = client.get("/api/events/does-not-exist")
     assert res.status_code == 404
 
-
-def test_get_event_expired_returns_410(client, event_id):
-    expire_event(event_id)
-    res = client.get(f"/api/events/{event_id}")
-    assert res.status_code == 410
 
 
 def test_get_event_title_not_stored_as_plaintext(client, event):
@@ -196,21 +191,22 @@ def test_delete_event_valid_token(client, event_id, admin_token):
     assert res.status_code == 204
 
 
-def test_delete_event_removes_event(client, event_id, admin_token):
+def test_delete_event_hides_from_public(client, event_id, admin_token):
+    # Soft delete — public access returns 410 Gone, not 404
     client.delete(f"/api/events/{event_id}", headers={"X-Admin-Token": admin_token})
     res = client.get(f"/api/events/{event_id}")
-    assert res.status_code == 404
+    assert res.status_code == 410
 
 
-def test_delete_event_cascades_submissions(client, event_id, admin_token, avail_items):
+def test_delete_event_hides_results(client, event_id, admin_token, avail_items):
     client.post(f"/api/events/{event_id}/submissions", json={
         "name": "Alice",
         "availability": avail_items,
     })
     client.delete(f"/api/events/{event_id}", headers={"X-Admin-Token": admin_token})
-    # Results endpoint returns 404 since event is gone
+    # Results endpoint returns 410 while the event is soft-deleted
     res = client.get(f"/api/events/{event_id}/results")
-    assert res.status_code == 404
+    assert res.status_code == 410
 
 
 def test_delete_event_wrong_token(client, event_id):
@@ -246,7 +242,6 @@ def test_admin_view_valid_token(client, event_id, admin_token):
     assert "respondent_count" in data
     assert "window_start" in data
     assert "window_end" in data
-    assert "expires_at" in data
 
 
 def test_admin_view_respondent_count_zero(client, event_id, admin_token):
@@ -279,9 +274,9 @@ def test_admin_view_no_names_in_response(client, event_id, admin_token, avail_it
         f"/api/events/{event_id}/admin",
         headers={"X-Admin-Token": admin_token},
     )
-    body = res.text
-    assert "Alice" not in body
-    assert "name" not in body
+    body = res.json()
+    assert "Alice" not in res.text
+    assert [k for k in body if "name" in k] == ["show_names"]   # a setting, not a name
 
 
 def test_admin_view_wrong_token(client, event_id):
@@ -300,10 +295,13 @@ def test_admin_view_not_found(client):
     assert res.status_code == 404
 
 
-def test_admin_view_expired_event(client, event_id, admin_token):
-    expire_event(event_id)
-    res = client.get(
-        f"/api/events/{event_id}/admin",
-        headers={"X-Admin-Token": admin_token},
-    )
-    assert res.status_code == 410
+
+
+def test_app_refuses_a_missing_or_weak_secret_key():
+    import pytest
+    from pydantic import ValidationError
+    from backend.config import Settings
+    for bad in ("", "abc", "z" * 64):
+        with pytest.raises(ValidationError):
+            Settings(secret_key=bad, _env_file=None)
+    assert Settings(secret_key="0f" * 32, _env_file=None).secret_key == "0f" * 32

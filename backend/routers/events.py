@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Optional
 import uuid
 
@@ -8,21 +8,44 @@ from pydantic import BaseModel, field_validator, model_validator
 
 from ..config import settings
 from ..crypto import decrypt, encrypt, generate_token, hash_token, verify_token
-from ..database import get_db
+from ..database import get_db, load_open_event
+from ..timezones import TIMEZONES, is_valid_timezone
 from ..limiter import limiter
-from ..timeutil import check_expired
 
 router = APIRouter(tags=["events"])
 
 
-class CreateEventRequest(BaseModel):
+@router.get("/timezones")
+async def list_timezones():
+    """The zones an event may use — the picker is populated from this."""
+    return {"timezones": list(TIMEZONES)}
+
+
+async def _load_event_for_admin(db, event_id: str, admin_token: str, allow_deleted: bool = False):
+    """Fetch an event and verify the admin token, or raise 404/403."""
+    async with db.execute("SELECT * FROM events WHERE id = ?", (event_id,)) as cursor:
+        row = await cursor.fetchone()
+
+    if row is None:
+        raise HTTPException(status_code=404, detail="Event not found")
+
+    if not verify_token(admin_token, row["admin_token_hash"]):
+        raise HTTPException(status_code=403, detail="Invalid admin token")
+
+    if row["deleted_at"] is not None and not allow_deleted:
+        raise HTTPException(status_code=410, detail="Event has been deleted")
+
+    return row
+
+
+class EventFields(BaseModel):
     title: str
     description: Optional[str] = None
     timezone: str
     window_start: str
     window_end: str
-    day_start_hour: int
-    day_end_hour: int
+    day_start_slot: int
+    day_end_slot: int
 
     @field_validator("title")
     @classmethod
@@ -47,31 +70,41 @@ class CreateEventRequest(BaseModel):
     @field_validator("timezone")
     @classmethod
     def validate_timezone(cls, v: str) -> str:
-        if len(v) > 100:
-            raise ValueError("timezone must be 100 chars or fewer")
+        if not is_valid_timezone(v):
+            raise ValueError("timezone must be one of the supported IANA zones")
         return v
 
-    @field_validator("day_start_hour")
+    @field_validator("day_start_slot")
     @classmethod
-    def validate_day_start_hour(cls, v: int) -> int:
-        if v < 0 or v > 22:
-            raise ValueError("day_start_hour must be 0–22")
+    def validate_day_start_slot(cls, v: int) -> int:
+        if v < 0 or v > 46:
+            raise ValueError("day_start_slot must be 0–46")
         return v
 
-    @field_validator("day_end_hour")
+    @field_validator("day_end_slot")
     @classmethod
-    def validate_day_end_hour(cls, v: int) -> int:
-        if v < 1 or v > 23:
-            raise ValueError("day_end_hour must be 1–23")
+    def validate_day_end_slot(cls, v: int) -> int:
+        if v < 1 or v > 48:
+            raise ValueError("day_end_slot must be 1–48")
         return v
 
     @model_validator(mode="after")
-    def validate_window_and_hours(self) -> "CreateEventRequest":
+    def validate_window_and_slots(self) -> "EventFields":
         if self.window_end < self.window_start:
             raise ValueError("window_end must be >= window_start")
-        if self.day_end_hour <= self.day_start_hour:
-            raise ValueError("day_end_hour must be > day_start_hour")
+        if self.day_end_slot <= self.day_start_slot:
+            raise ValueError("day_end_slot must be > day_start_slot")
         return self
+
+
+class UpdateEventRequest(EventFields):
+    """Full-replace of editable event fields; same validation as create."""
+
+
+class CreateEventRequest(EventFields):
+    # Named: respondents see each other's names and answers. Anonymous: only
+    # totals, ever. Fixed at creation, since people answer under that promise.
+    show_names: bool = True
 
 
 @router.post("/events", status_code=201)
@@ -81,7 +114,6 @@ async def create_event(request: Request, body: CreateEventRequest):
     admin_token = generate_token()
     admin_token_hash = hash_token(admin_token)
     now = datetime.now(tz=timezone.utc)
-    expires_at = (now + timedelta(days=settings.event_expiry_days)).isoformat()
     created_at = now.isoformat()
 
     title_enc = encrypt(body.title)
@@ -92,7 +124,7 @@ async def create_event(request: Request, body: CreateEventRequest):
             """
             INSERT INTO events
                 (id, title_enc, description_enc, timezone, window_start, window_end,
-                 day_start_hour, day_end_hour, admin_token_hash, expires_at, created_at)
+                 day_start_slot, day_end_slot, admin_token_hash, created_at, show_names)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
@@ -102,11 +134,11 @@ async def create_event(request: Request, body: CreateEventRequest):
                 body.timezone,
                 body.window_start,
                 body.window_end,
-                body.day_start_hour,
-                body.day_end_hour,
+                body.day_start_slot,
+                body.day_end_slot,
                 admin_token_hash,
-                expires_at,
                 created_at,
+                int(body.show_names),
             ),
         )
         await db.commit()
@@ -124,15 +156,7 @@ async def create_event(request: Request, body: CreateEventRequest):
 @router.get("/events/{event_id}")
 async def get_event(event_id: str):
     async with get_db() as db:
-        async with db.execute(
-            "SELECT * FROM events WHERE id = ?", (event_id,)
-        ) as cursor:
-            row = await cursor.fetchone()
-
-    if row is None:
-        raise HTTPException(status_code=404, detail="Event not found")
-
-    check_expired(row["expires_at"])
+        row = await load_open_event(db, event_id)
 
     return {
         "id": row["id"],
@@ -141,11 +165,96 @@ async def get_event(event_id: str):
         "timezone": row["timezone"],
         "window_start": row["window_start"],
         "window_end": row["window_end"],
-        "day_start_hour": row["day_start_hour"],
-        "day_end_hour": row["day_end_hour"],
+        "day_start_slot": row["day_start_slot"],
+        "day_end_slot": row["day_end_slot"],
         "created_at": row["created_at"],
-        "expires_at": row["expires_at"],
+        "show_names": bool(row["show_names"]),
     }
+
+
+@router.put("/events/{event_id}", status_code=200)
+async def update_event(
+    event_id: str,
+    body: UpdateEventRequest,
+    x_admin_token: str = Header(alias="X-Admin-Token"),
+):
+    async with get_db() as db:
+        await _load_event_for_admin(db, event_id, x_admin_token)
+
+        await db.execute(
+            """
+            UPDATE events
+            SET title_enc=?, description_enc=?, timezone=?, window_start=?, window_end=?,
+                day_start_slot=?, day_end_slot=?
+            WHERE id=?
+            """,
+            (
+                encrypt(body.title),
+                encrypt(body.description) if body.description else None,
+                body.timezone,
+                body.window_start,
+                body.window_end,
+                body.day_start_slot,
+                body.day_end_slot,
+                event_id,
+            ),
+        )
+
+        # Availability outside the new bounds is deliberately kept, not pruned: an admin
+        # may contract a window and later re-expand it, and the original answers must
+        # come back. Out-of-window rows are filtered at read time instead.
+
+        await db.commit()
+
+    return {
+        "id": event_id,
+        "title": body.title,
+        "description": body.description,
+        "timezone": body.timezone,
+        "window_start": body.window_start,
+        "window_end": body.window_end,
+        "day_start_slot": body.day_start_slot,
+        "day_end_slot": body.day_end_slot,
+    }
+
+
+async def _archive(db, event_id: str) -> None:
+    """Hide an event from respondents, keeping all of its data."""
+    now = datetime.now(tz=timezone.utc).isoformat()
+    await db.execute("UPDATE events SET deleted_at=? WHERE id=?", (now, event_id))
+    await db.commit()
+
+
+async def _unarchive(db, event_id: str, row) -> None:
+    if row["deleted_at"] is None:
+        raise HTTPException(status_code=409, detail="Event is not archived")
+    await db.execute("UPDATE events SET deleted_at=NULL WHERE id=?", (event_id,))
+    await db.commit()
+
+
+@router.post("/events/{event_id}/archive", status_code=200)
+async def archive_event(
+    event_id: str,
+    x_admin_token: str = Header(alias="X-Admin-Token"),
+):
+    """Archive an event: respondents get 410, the admin keeps full access and all
+    responses are retained. Reversible via /unarchive. Only a platform admin can
+    destroy an event's data permanently."""
+    async with get_db() as db:
+        await _load_event_for_admin(db, event_id, x_admin_token)
+        await _archive(db, event_id)
+    return {"id": event_id, "archived": True}
+
+
+@router.post("/events/{event_id}/unarchive", status_code=200)
+async def unarchive_event(
+    event_id: str,
+    x_admin_token: str = Header(alias="X-Admin-Token"),
+):
+    async with get_db() as db:
+        row = await _load_event_for_admin(db, event_id, x_admin_token, allow_deleted=True)
+        await _unarchive(db, event_id, row)
+    return {"id": event_id, "archived": False}
 
 
 @router.delete("/events/{event_id}", status_code=204)
@@ -153,20 +262,68 @@ async def delete_event(
     event_id: str,
     x_admin_token: str = Header(alias="X-Admin-Token"),
 ):
+    """Deprecated alias for /archive — kept so existing clients keep working."""
     async with get_db() as db:
-        async with db.execute(
-            "SELECT admin_token_hash FROM events WHERE id = ?", (event_id,)
-        ) as cursor:
-            row = await cursor.fetchone()
+        await _load_event_for_admin(db, event_id, x_admin_token)
+        await _archive(db, event_id)
 
-        if row is None:
-            raise HTTPException(status_code=404, detail="Event not found")
 
-        if not verify_token(x_admin_token, row["admin_token_hash"]):
-            raise HTTPException(status_code=403, detail="Invalid admin token")
+@router.post("/events/{event_id}/restore", status_code=200)
+async def restore_event(
+    event_id: str,
+    x_admin_token: str = Header(alias="X-Admin-Token"),
+):
+    """Deprecated alias for /unarchive."""
+    async with get_db() as db:
+        row = await _load_event_for_admin(db, event_id, x_admin_token, allow_deleted=True)
+        await _unarchive(db, event_id, row)
+    return {"id": event_id, "restored": True}
 
-        await db.execute("DELETE FROM events WHERE id = ?", (event_id,))
+
+@router.post("/events/{event_id}/copy", status_code=201)
+async def copy_event(
+    event_id: str,
+    x_admin_token: str = Header(alias="X-Admin-Token"),
+):
+    """Duplicate an event's settings into a fresh event with no responses."""
+    async with get_db() as db:
+        src = await _load_event_for_admin(db, event_id, x_admin_token)
+
+        new_event_id = str(uuid.uuid4())
+        new_admin_token = generate_token()
+        now = datetime.now(tz=timezone.utc)
+    
+        await db.execute(
+            """
+            INSERT INTO events
+                (id, title_enc, description_enc, timezone, window_start, window_end,
+                 day_start_slot, day_end_slot, admin_token_hash, created_at, show_names)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                new_event_id,
+                src["title_enc"],
+                src["description_enc"],
+                src["timezone"],
+                src["window_start"],
+                src["window_end"],
+                src["day_start_slot"],
+                src["day_end_slot"],
+                hash_token(new_admin_token),
+                now.isoformat(),
+                src["show_names"],
+            ),
+        )
         await db.commit()
+
+    return JSONResponse(
+        status_code=201,
+        content={
+            "event_id": new_event_id,
+            "share_url": f"{settings.base_url}/e/{new_event_id}",
+            "admin_token": new_admin_token,
+        },
+    )
 
 
 @router.get("/events/{event_id}/admin")
@@ -175,28 +332,23 @@ async def get_event_admin(
     x_admin_token: str = Header(alias="X-Admin-Token"),
 ):
     async with get_db() as db:
-        async with db.execute(
-            "SELECT admin_token_hash, window_start, window_end, expires_at FROM events WHERE id = ?",
-            (event_id,),
-        ) as cursor:
-            row = await cursor.fetchone()
-
-        if row is None:
-            raise HTTPException(status_code=404, detail="Event not found")
-
-        if not verify_token(x_admin_token, row["admin_token_hash"]):
-            raise HTTPException(status_code=403, detail="Invalid admin token")
-
-        check_expired(row["expires_at"])
-
+        row = await _load_event_for_admin(db, event_id, x_admin_token, allow_deleted=True)
+    
         async with db.execute(
             "SELECT COUNT(*) as cnt FROM submissions WHERE event_id = ?", (event_id,)
         ) as cursor:
             count_row = await cursor.fetchone()
 
     return {
+        "id": row["id"],
+        "title": decrypt(row["title_enc"]),
+        "description": decrypt(row["description_enc"]) if row["description_enc"] else None,
+        "timezone": row["timezone"],
         "respondent_count": count_row["cnt"],
         "window_start": row["window_start"],
         "window_end": row["window_end"],
-        "expires_at": row["expires_at"],
+        "day_start_slot": row["day_start_slot"],
+        "day_end_slot": row["day_end_slot"],
+        "deleted": row["deleted_at"] is not None,
+        "show_names": bool(row["show_names"]),
     }

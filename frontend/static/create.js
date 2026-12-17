@@ -6,11 +6,12 @@ function createEvent() {
 
     title: '',
     description: '',
-    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    showNames: true,     // named by default; anonymous is the opt-in
+    timezone: 'UTC',   // replaced in init() by the browser zone when it is offered
     window_start: '',
     window_end: '',
-    day_start_hour: 8,
-    day_end_hour: 21,
+    day_start_slot: 16, // 8:00am (30-min slots since midnight)
+    day_end_slot: 42,   // 9:00pm
 
     pickerStep: 'start',
     pickerYear: new Date().getFullYear(),
@@ -24,7 +25,18 @@ function createEvent() {
     copiedAdmin: false,
 
     init() {
+      this.detectTimezone();
       this.$nextTick(() => this.updateFill());
+    },
+
+    // The server accepts only the zones in its static list, so a browser zone that
+    // is not offered (e.g. America/Winnipeg) must not be submitted — fall back to UTC.
+    detectTimezone() {
+      const detected = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      const offered = Array.from(
+        document.querySelectorAll('#event-tz option')
+      ).map(o => o.value);
+      this.timezone = offered.includes(detected) ? detected : 'UTC';
     },
 
     // ── Date picker ──────────────────────────────────────────────
@@ -116,39 +128,40 @@ function createEvent() {
       return new Date(+y, +m-1, +d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
     },
 
-    // ── Time range slider ─────────────────────────────────────────
+    // ── Time range slider (30-min slots, 0-48 per day) ──────────────
 
-    isInRange(h) {
-      return h >= this.day_start_hour && h < this.day_end_hour;
+    isInRange(slot) {
+      return slot >= this.day_start_slot && slot < this.day_end_slot;
     },
 
-    formatHour(h) {
-      if (h === 0)  return '12am';
-      if (h < 12)  return h + 'am';
-      if (h === 12) return '12pm';
-      return (h - 12) + 'pm';
+    get slotRangeLabel() {
+      const slots = this.day_end_slot - this.day_start_slot;
+      const hrs = Math.floor(slots / 2);
+      const halfHr = slots % 2 === 1;
+      if (!halfHr) return `${hrs} hr${hrs === 1 ? '' : 's'}`;
+      return `${hrs}.5 hrs`;
     },
 
-    _hourFromX(x) {
+    _slotFromX(x) {
       const track = document.getElementById('time-track');
       if (!track) return 0;
       const rect = track.getBoundingClientRect();
       const ratio = Math.max(0, Math.min(1, (x - rect.left) / rect.width));
-      return Math.round(ratio * 24);
+      return Math.round(ratio * 48);
     },
 
     trackClick(e) {
       // Only fire if click is directly on track / fill (not on a pill)
       if (e.target.classList.contains('time-handle-pill')) return;
       const clientX = e.touches ? e.touches[0].clientX : e.clientX;
-      const h = this._hourFromX(clientX);
+      const slot = this._slotFromX(clientX);
       // Snap to whichever handle is closer
-      const distStart = Math.abs(h - this.day_start_hour);
-      const distEnd   = Math.abs(h - this.day_end_hour);
+      const distStart = Math.abs(slot - this.day_start_slot);
+      const distEnd   = Math.abs(slot - this.day_end_slot);
       if (distStart <= distEnd) {
-        this.day_start_hour = Math.min(h, this.day_end_hour - 1);
+        this.day_start_slot = Math.min(slot, this.day_end_slot - 1);
       } else {
-        this.day_end_hour = Math.max(h, this.day_start_hour + 1);
+        this.day_end_slot = Math.max(slot, this.day_start_slot + 1);
       }
       this.updateFill();
     },
@@ -157,11 +170,11 @@ function createEvent() {
       this.dragging = which;
       const move = (ev) => {
         const clientX = ev.touches ? ev.touches[0].clientX : ev.clientX;
-        const h = this._hourFromX(clientX);
+        const slot = this._slotFromX(clientX);
         if (which === 'start') {
-          this.day_start_hour = Math.max(0, Math.min(h, this.day_end_hour - 1));
+          this.day_start_slot = Math.max(0, Math.min(slot, this.day_end_slot - 1));
         } else {
-          this.day_end_hour = Math.min(24, Math.max(h, this.day_start_hour + 1));
+          this.day_end_slot = Math.min(48, Math.max(slot, this.day_start_slot + 1));
         }
         this.updateFill();
       };
@@ -182,15 +195,15 @@ function createEvent() {
       const fill = document.getElementById('time-fill');
       const track = document.getElementById('time-track');
       if (!fill || !track) return;
-      const pct = (v) => (v / 24 * 100).toFixed(2) + '%';
-      fill.style.left  = pct(this.day_start_hour);
-      fill.style.width = pct(this.day_end_hour - this.day_start_hour);
+      const pct = (v) => (v / 48 * 100).toFixed(2) + '%';
+      fill.style.left  = pct(this.day_start_slot);
+      fill.style.width = pct(this.day_end_slot - this.day_start_slot);
     },
 
     // ── Validation & submit ───────────────────────────────────────
 
     get canSubmit() {
-      return this.title.trim() && this.window_start && this.window_end && this.day_end_hour > this.day_start_hour;
+      return this.title.trim() && this.window_start && this.window_end && this.day_end_slot > this.day_start_slot;
     },
 
     goConfirm() {
@@ -210,11 +223,12 @@ function createEvent() {
           body: JSON.stringify({
             title:          this.title.trim(),
             description:    this.description.trim() || null,
+            show_names:     this.showNames,
             timezone:       this.timezone,
             window_start:   this.window_start,
             window_end:     this.window_end,
-            day_start_hour: this.day_start_hour,
-            day_end_hour:   this.day_end_hour,
+            day_start_slot: this.day_start_slot,
+            day_end_slot:   this.day_end_slot,
           })
         });
         if (!res.ok) {
@@ -222,6 +236,8 @@ function createEvent() {
           throw new Error(err.detail || 'Failed to create event');
         }
         this.result = await res.json();
+        // Remember that this browser created the event, so the creator can answer as GM.
+        localStorage.setItem('gm_admin_' + this.result.event_id, this.result.admin_token);
         this.step = 'success';
       } catch (e) {
         this.error = e.message;
@@ -232,7 +248,8 @@ function createEvent() {
     },
 
     async copy(text, field) {
-      await navigator.clipboard.writeText(text);
+      const ok = await window.copyText(text);
+      if (!ok) return;
       this[field] = true;
       setTimeout(() => { this[field] = false; }, 2000);
     },

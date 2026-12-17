@@ -36,7 +36,55 @@
               <p class="text-xs text-muted mt-1" x-show="user && user.has_email">Email on file for recovery</p>
               <p class="text-xs text-muted mt-1" x-show="user && !user.has_email">No recovery email on file</p>
             </div>
-            <button class="btn btn-secondary btn-sm" @click="logout()">Sign out</button>
+            <div style="display:flex;gap:.5rem;flex-wrap:wrap">
+              <button class="btn btn-secondary btn-sm" @click="toggleSettings()" x-text="showSettings ? 'Close settings' : 'Settings'"></button>
+              <button class="btn btn-secondary btn-sm" @click="logout()">Sign out</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Settings panel -->
+        <div class="card" style="margin-bottom:.875rem" x-show="showSettings">
+          <h2 style="font-size:.875rem;font-weight:600;margin-bottom:.75rem">Account settings</h2>
+
+          <div x-show="settingsError" class="alert alert-error" x-text="settingsError"></div>
+          <div x-show="settingsOk" class="alert alert-success" x-text="settingsOk"></div>
+
+          <div class="form-group">
+            <label for="set-email">Change email <span class="text-xs text-muted" style="text-transform:none;font-weight:400">(for recovery)</span></label>
+            <input id="set-email" type="email" class="input" placeholder="new@example.com" x-model="setEmail">
+          </div>
+          <div class="form-group">
+            <label for="set-pass">Change passphrase</label>
+            <input id="set-pass" type="password" class="input" placeholder="New passphrase (min 8 chars)" x-model="setPassphrase">
+            <p class="text-xs text-muted mt-1">Changing your passphrase signs out all other devices.</p>
+          </div>
+          <button class="btn btn-primary btn-full"
+            :disabled="settingsLoading || (!setEmail.trim() && !setPassphrase.trim())"
+            @click="saveSettings()">
+            <span x-show="settingsLoading" class="spinner"></span>
+            <span x-text="settingsLoading ? 'Saving…' : 'Save changes'"></span>
+          </button>
+
+          <!-- Delete account -->
+          <div style="margin-top:1.25rem;padding-top:1rem;border-top:1px solid var(--border)">
+            <h3 style="font-size:.8rem;font-weight:700;color:#991b1b;margin-bottom:.35rem">Delete account</h3>
+            <p class="text-xs text-muted mb-2">Your username is freed and your past responses are unlinked from you (their counts remain). This cannot be undone.</p>
+            <template x-if="!showDeleteConfirm">
+              <button class="btn btn-danger btn-sm" @click="showDeleteConfirm = true">Delete my account</button>
+            </template>
+            <template x-if="showDeleteConfirm">
+              <div>
+                <div class="alert alert-error mb-2">Permanently delete your account?</div>
+                <div style="display:flex;gap:.5rem;flex-wrap:wrap">
+                  <button class="btn btn-danger btn-sm" :disabled="deleteLoading" @click="deleteAccount()">
+                    <span x-show="deleteLoading" class="spinner"></span>
+                    <span x-text="deleteLoading ? 'Deleting…' : 'Yes, delete permanently'"></span>
+                  </button>
+                  <button class="btn btn-secondary btn-sm" :disabled="deleteLoading" @click="showDeleteConfirm = false">Cancel</button>
+                </div>
+              </div>
+            </template>
           </div>
         </div>
 
