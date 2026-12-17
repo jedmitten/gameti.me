@@ -505,7 +505,7 @@ person. Past dates fade out.
    on **Message Content Intent**.
 2. OAuth2 → URL Generator: scopes `bot` and `applications.commands`; permissions
    View Channels, Send Messages, Attach Files, Read Message History, Add
-   Reactions, plus Manage Messages if you want the live grid pinned. Invite it
+   Reactions, plus Pin Messages if you want the live grid pinned. Invite it
    to a test server first.
 3. Set `DISCORD_TOKEN` and `ANTHROPIC_API_KEY` in `.env`, then
    `docker compose --profile bot up -d`, or `python -m bot.main` locally.

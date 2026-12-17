@@ -97,7 +97,7 @@ def build_grid(ext: Extraction, overrides: list[Override], today: _date,
     dates = _pick_dates(all_dates, today_s)
 
     grid = Grid(today=today_s, people=people, dates=dates, cells=cells, roster=roster)
-    grid.footer = f"Waiting on: {ext.open_question}" if ext.open_question else _latest_concern(grid)
+    grid.footer = waiting_on(ext.open_question) if ext.open_question else _latest_concern(grid)
     return grid
 
 
@@ -265,7 +265,7 @@ def outlook_text(grid: Grid, ext: Extraction) -> str:
 
     for o in options:
         parts = [f"{len(o.yes)} yes"]
-        if o.yes and not (o.maybe or o.no or o.unknown):
+        if len(o.yes) > 1 and not (o.maybe or o.no or o.unknown):   # one person isn't "everyone"
             parts.insert(0, "🎉 everyone's in")
         if o.maybe:
             parts.append(f"maybe: {', '.join(map(_short, o.maybe))}")
@@ -285,5 +285,10 @@ def outlook_text(grid: Grid, ext: Extraction) -> str:
         lines.append(f"- {label(o.date)}: " + " · ".join(parts))
 
     if ext.open_question:
-        lines.append(f"Waiting on: {ext.open_question}")
+        lines.append(waiting_on(ext.open_question))
     return "\n".join(lines)
+
+
+def waiting_on(question: str) -> str:
+    """The model often starts its open question with "Waiting on" already."""
+    return question if question.lower().startswith("waiting on") else f"Waiting on: {question}"

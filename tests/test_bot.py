@@ -407,7 +407,7 @@ def make_bot(tmp_path, ext_for_call):
     from bot.main import GameTimeBot
     calls = []
 
-    async def extractor(messages, day, channel_name=""):
+    async def extractor(messages, day, channel_name="", gms=()):
         calls.append(day)
         return ext_for_call()
 
@@ -613,3 +613,48 @@ def test_dotenv_fills_only_missing_vars(tmp_path, monkeypatch):
         ("from-file", "quoted", "real")
     monkeypatch.delenv("GT_A")
     monkeypatch.delenv("GT_B")
+
+
+# ── Live-test fixes (Whiskey Ninjas, Dec 17) ─────────────────────────────
+
+def test_waiting_on_is_not_doubled():
+    from bot.grid import waiting_on
+    assert waiting_on("Waiting on Will for Jan 9.") == "Waiting on Will for Jan 9."
+    assert waiting_on("Will hasn't answered Jan 9.") == "Waiting on: Will hasn't answered Jan 9."
+
+
+def _live(people, answers):
+    return Extraction(session_label="", last_session_date="", people=people,
+                      candidate_dates=["2027-01-02"], answers=answers, confirmed_date="",
+                      proposed_time="", open_question="")
+
+
+def test_one_person_is_not_everyone():
+    one = _live(["Lughead"], [a("Lughead", "2027-01-02", "yes")])
+    assert "everyone" not in outlook_text(build_grid(one, [], date(2026, 12, 17)), one)
+    two = _live(["Lughead", "Will"], [a("Lughead", "2027-01-02", "yes"),
+                                      a("Will", "2027-01-02", "yes")])
+    assert "everyone's in" in outlook_text(build_grid(two, [], date(2026, 12, 17)), two)
+
+
+def test_legend_fits_with_few_dates():
+    import io
+    from PIL import Image
+    one = _live(["Lughead"], [a("Lughead", "2027-01-02", "yes")])
+    width = Image.open(io.BytesIO(render_png(build_grid(one, [], date(2026, 12, 17))))).width
+    assert width > 560 * 2   # wider than the old minimum, so "Faded = date passed" fits
+
+
+def test_model_is_told_the_registered_gms():
+    seen = {}
+
+    class Client:
+        class beta:
+            class messages:
+                @staticmethod
+                async def parse(**kw):
+                    seen.update(kw)
+                    return type("R", (), {"stop_reason": "end_turn",
+                                          "parsed_output": _live([], [])})
+    asyncio.run(extract(Client, [], date(2026, 12, 17), "scheduling", ("Lughead",)))
+    assert "Registered GM: Lughead." in seen["messages"][0]["content"]

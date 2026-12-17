@@ -63,13 +63,22 @@ def render_png(grid: Grid) -> bytes:
     body, bold, small = _font(14), _font(14, bold=True), _font(12)
 
     footer_lines = textwrap.wrap(grid.footer, 110) if grid.footer else []
-    width = PAD * 2 + NAME_W + len(grid.dates) * (CELL_W + GAP)
+    legend = [(status, "Didn't say" if status is None else STYLES[status][2])
+              for status in ("yes", "maybe", "no", None)]
+    inferred, faded = "Inferred from someone else", "Faded = date passed"
+
+    def label_w(label: str) -> int:   # swatch + gap + label + spacing
+        return 20 + int(small.getlength(label) / s) + 18
+    legend_w = sum(label_w(lbl) for _, lbl in legend) + label_w(inferred) \
+        + int(small.getlength(faded) / s)
+    # Never narrower than the legend, so it isn't cut off with few dates.
+    width = max(PAD * 2 + NAME_W + len(grid.dates) * (CELL_W + GAP), PAD * 2 + legend_w, 560)
     rows_h = len(grid.people) * (CELL_H + GAP)
     legend_h = 34
     footer_h = (len(footer_lines) * 20 + 22) if footer_lines else 0
     height = PAD + HEAD_H + rows_h + legend_h + footer_h + PAD
 
-    img = Image.new("RGB", (max(width, 560) * s, height * s), BG)
+    img = Image.new("RGB", (width * s, height * s), BG)
     draw = ImageDraw.Draw(img)
 
     def text(xy, value, font, fill, anchor="la"):
@@ -107,23 +116,20 @@ def render_png(grid: Grid) -> bytes:
     # Legend.
     y = PAD + HEAD_H + rows_h + 10
     x = PAD
-    for status in ("yes", "maybe", "no", None):
-        fill, _, label = STYLES[status]
-        label = "Didn't say" if status is None else label
+    for status, label in legend:
         draw.rounded_rectangle((x * s, (y + 2) * s, (x + 14) * s, (y + 16) * s),
-                               radius=3 * s, fill=fill)
+                               radius=3 * s, fill=STYLES[status][0])
         text((x + 20, y + 9), label, small, MUTED, "lm")
-        x += 20 + int(draw.textlength(label, font=small) / s) + 18
+        x += label_w(label)
     _dashed_rect(draw, (x * s, (y + 2) * s, (x + 14) * s, (y + 16) * s),
                  INFERRED_BORDER, dash=2, width=1)
-    text((x + 20, y + 9), "Inferred from someone else", small, MUTED, "lm")
-    x += 20 + int(draw.textlength("Inferred from someone else", font=small) / s) + 18
-    text((x, y + 9), "Faded = date passed", small, MUTED, "lm")
+    text((x + 20, y + 9), inferred, small, MUTED, "lm")
+    text((x + label_w(inferred), y + 9), faded, small, MUTED, "lm")
 
     # Footer note.
     if footer_lines:
         fy = PAD + HEAD_H + rows_h + legend_h
-        draw.rounded_rectangle((PAD * s, fy * s, (max(width, 560) - PAD) * s,
+        draw.rounded_rectangle((PAD * s, fy * s, (width - PAD) * s,
                                 (fy + footer_h - 4) * s), radius=8 * s, fill=FOOTER_BG)
         for i, line in enumerate(footer_lines):
             text((PAD + 12, fy + 10 + i * 20), line, body, (90, 90, 90))

@@ -206,7 +206,7 @@ class GameTimeBot(discord.Client):
         try:
             await msg.pin(reason="GameTime live schedule")
         except discord.HTTPException:
-            pass  # pinning needs Manage Messages; the message still works unpinned
+            pass  # pinning needs Pin Messages; the message still works unpinned
 
     # ── the core read ─────────────────────────────────────────────────────
     async def read_channel(self, channel) -> ChannelRead:
@@ -220,12 +220,15 @@ class GameTimeBot(discord.Client):
             if not raw:
                 return ChannelRead(EMPTY, [])
             day = today()
-            key = f"{day}:{raw[-1].id}:{len(raw)}:{_edit_stamp(raw)}"
+            names = {str(m.author.id): m.author.display_name for m in raw}
+            gms = self.store.roster(str(channel.id), names).gms
+            # A roster change re-reads too: the model is told who the GMs are.
+            key = f"{day}:{raw[-1].id}:{len(raw)}:{_edit_stamp(raw)}:{','.join(gms)}"
             cached = self.store.extraction(str(channel.id))
             if cached and cached[0] == key:
                 return ChannelRead(cached[1], raw)
             ext = await self.extractor([_flatten(m) for m in raw], day,
-                                       getattr(channel, "name", ""))
+                                       getattr(channel, "name", ""), gms)
             self.store.save_extraction(str(channel.id), key, ext)
             return ChannelRead(ext, raw)
 
@@ -333,9 +336,13 @@ def can_manage_roster(store: Store, channel_id: str, interaction: discord.Intera
 def roster_text(roster: Roster) -> str:
     gms = ", ".join(roster.gms) or "none registered"
     players = ", ".join(roster.players) or "none registered (anyone who answers counts)"
-    need = "every GM" if roster.gms_needed == "all" else "any one GM"
+    # Flags, not verdicts: the group still picks the date.
+    gm = "a GM can't make it" if roster.gms_needed == "all" else "no GM can make it"
+    n = roster.max_absent
+    players_out = ("any player can't" if n == 0
+                   else f"more than {n} player{'s' if n > 1 else ''} can't")
     return (f"**GM{'s' if len(roster.gms) > 1 else ''}:** {gms}\n**Players:** {players}\n"
-            f"A date works with {need} and at most {roster.max_absent} player(s) out.")
+            f"I'll flag dates where {gm} or {players_out}.")
 
 
 def _flatten(m: discord.Message) -> ChatMessage:

@@ -55,6 +55,7 @@ async def extract(
     messages: list[ChatMessage],
     today: date,
     channel_name: str = "",
+    gms: tuple[str, ...] = (),
 ) -> Extraction:
     """One structured-output call over the whole recent transcript.
 
@@ -64,7 +65,8 @@ async def extract(
     where = f" from #{channel_name}" if channel_name else ""
     prompt = (
         f"Today is {today.isoformat()} ({today.strftime('%A')}).\n"
-        f"Messages{where}, oldest first:\n\n{transcript(messages)}"
+        + (f"Registered GM{'s' if len(gms) > 1 else ''}: {', '.join(gms)}.\n" if gms else "")
+        + f"Messages{where}, oldest first:\n\n{transcript(messages)}"
     )
     response = await client.beta.messages.parse(
         model=MODEL,
@@ -96,5 +98,5 @@ class ClaudeExtractor:
         self.client = client or anthropic.AsyncAnthropic()
 
     async def __call__(self, messages: list[ChatMessage], today: date,
-                       channel_name: str = "") -> Extraction:
-        return await extract(self.client, messages, today, channel_name)
+                       channel_name: str = "", gms: tuple[str, ...] = ()) -> Extraction:
+        return await extract(self.client, messages, today, channel_name, gms)
