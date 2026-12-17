@@ -295,3 +295,13 @@ def test_admin_view_not_found(client):
     assert res.status_code == 404
 
 
+
+
+def test_app_refuses_a_missing_or_weak_secret_key():
+    import pytest
+    from pydantic import ValidationError
+    from backend.config import Settings
+    for bad in ("", "abc", "z" * 64):
+        with pytest.raises(ValidationError):
+            Settings(secret_key=bad, _env_file=None)
+    assert Settings(secret_key="0f" * 32, _env_file=None).secret_key == "0f" * 32

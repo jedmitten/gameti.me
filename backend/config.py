@@ -1,3 +1,4 @@
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -10,7 +11,9 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    secret_key: str
+    # 32 random bytes as hex. Refuse to start without one: an empty or short key
+    # would "encrypt" everything with a key anyone could rebuild.
+    secret_key: str = Field(pattern=r"^[0-9a-fA-F]{64}$")
     platform_admin_username: str = ""
     db_path: str = "data/gametime.db"
     base_url: str = "http://localhost:8000"
