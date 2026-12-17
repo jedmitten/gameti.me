@@ -13,7 +13,7 @@ async def send_recovery_email(to_email: str, username: str, recovery_url: str) -
             return
 
     if not settings.smtp_host:
-        print(f"[DEV] Password recovery for {username}: {recovery_url}")
+        print(f"[DEV] Password recovery for {username}: {recovery_url}", flush=True)
         return
 
     try:
