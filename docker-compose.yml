@@ -10,7 +10,9 @@ services:
     environment:
       # Generate SECRET_KEY with: python3 -c "import secrets; print(secrets.token_hex(32))"
       SECRET_KEY: ${SECRET_KEY}
-      SITE_ADMIN_SECRET: ${SITE_ADMIN_SECRET}
+      # Username promoted to platform admin (moderation dashboard at /platform-admin).
+      # Leave empty to disable.
+      PLATFORM_ADMIN_USERNAME: ${PLATFORM_ADMIN_USERNAME:-}
       DB_PATH: data/gametime.db
       BASE_URL: ${BASE_URL:-http://localhost:8000}
       EVENT_EXPIRY_DAYS: ${EVENT_EXPIRY_DAYS:-90}
@@ -28,3 +30,19 @@ services:
       timeout: 5s
       retries: 3
       start_period: 10s
+
+  gametime-bot:
+    # Opt-in: starts only with `docker compose --profile bot up -d`.
+    profiles: ["bot"]
+    build: .
+    user: "1032:65539"
+    restart: unless-stopped
+    command: ["python", "-m", "bot.main"]
+    volumes:
+      - ./data:/app/data     # bot.sqlite lives beside the web app's DB
+    environment:
+      DISCORD_TOKEN: ${DISCORD_TOKEN}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      GAMETIME_TZ: ${GAMETIME_TZ:-America/Los_Angeles}
+      GAMETIME_DEBOUNCE_SECONDS: ${GAMETIME_DEBOUNCE_SECONDS:-20}
+      GAMETIME_BOT_DB: data/bot.sqlite
