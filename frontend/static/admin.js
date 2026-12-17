@@ -77,11 +77,11 @@ function adminPage() {
       this.deleting = true;
       this.actionError = '';
       try {
-        const res = await fetch(`/api/events/${this.eventId}`, {
-          method: 'DELETE',
+        const res = await fetch(`/api/events/${this.eventId}/archive`, {
+          method: 'POST',
           headers: { 'X-Admin-Token': this.adminToken },
         });
-        if (res.status === 204 || res.ok) {
+        if (res.ok) {
           this.showDeleteConfirm = false;
           await this.load();          // reload → shows deleted banner + restore
         } else {
@@ -102,7 +102,7 @@ function adminPage() {
       this.restoring = true;
       this.actionError = '';
       try {
-        const res = await fetch(`/api/events/${this.eventId}/restore`, {
+        const res = await fetch(`/api/events/${this.eventId}/unarchive`, {
           method: 'POST',
           headers: { 'X-Admin-Token': this.adminToken },
         });
@@ -305,21 +305,6 @@ function adminPage() {
       return slot >= this.day_start_slot && slot < this.day_end_slot;
     },
 
-    formatSlot(slot) {
-      const h = Math.floor(slot / 2);
-      const half = slot % 2 === 1;
-      const label = this.formatHour(h);
-      if (!half) return label;
-      return `${label.slice(0, -2)}:30${label.slice(-2)}`;
-    },
-
-    formatHour(h) {
-      if (h === 0)  return '12am';
-      if (h < 12)  return h + 'am';
-      if (h === 12) return '12pm';
-      return (h - 12) + 'pm';
-    },
-
     get slotRangeLabel() {
       const slots = this.day_end_slot - this.day_start_slot;
       const hrs = Math.floor(slots / 2);
@@ -387,7 +372,7 @@ function adminPage() {
 
     dayHoursLabel() {
       if (!this.adminData) return '';
-      return this.formatSlot(this.adminData.day_start_slot) + ' – ' + this.formatSlot(this.adminData.day_end_slot);
+      return formatSlot(this.adminData.day_start_slot) + ' – ' + formatSlot(this.adminData.day_end_slot);
     },
   };
 }

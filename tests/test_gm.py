@@ -95,7 +95,7 @@ def test_gm_change_on_edit_needs_the_admin_token(client, event_id, admin_token):
     assert res.status_code == 403
 
 
-def test_withdrawn_gm_means_no_gm(client, event_id, admin_token):
+def test_withdrawing_clears_the_gm(client, event_id, admin_token):
     res = _submit(client, event_id, "Rick", [_mark(AVAIL_SLOT)], as_gm=True,
                   admin_token=admin_token)
     edit_token = res.json()["edit_token"]
@@ -111,3 +111,13 @@ def test_other_respondents_stay_anonymous(client, event_id, admin_token):
     _submit(client, event_id, "Ann", [_mark(AVAIL_SLOT)])
     text = client.get(f"/api/events/{event_id}/results").text
     assert "Ann" not in text and "Rick" not in text
+
+
+
+def test_settings_ignore_keys_meant_for_the_bot(tmp_path, monkeypatch):
+    """.env is shared with the Discord bot; its keys must not stop the web app."""
+    from backend.config import Settings
+    (tmp_path / ".env").write_text("SECRET_KEY=" + "b" * 64 + "\nDISCORD_TOKEN=x\nGAMETIME_TZ=UTC\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("SECRET_KEY", raising=False)
+    assert Settings().secret_key == "b" * 64

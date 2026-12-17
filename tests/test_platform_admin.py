@@ -214,3 +214,18 @@ def test_user_moderation_requires_admin(client, account):
         headers={"X-Session-Token": account["session_token"]},
     )
     assert res.status_code == 403
+
+
+def test_status_expired_session_is_not_admin(client, admin_session):
+    from tests.conftest import run
+    from backend.crypto import hash_token
+    from backend.database import get_db
+
+    async def expire():
+        async with get_db() as db:
+            await db.execute("UPDATE account_sessions SET expires_at = ? WHERE token_hash = ?",
+                             ("2000-01-01T00:00:00+00:00", hash_token(admin_session)))
+            await db.commit()
+    run(expire())
+    res = client.get("/api/platform-admin/status", headers={"X-Session-Token": admin_session})
+    assert res.json() == {"is_admin": False}

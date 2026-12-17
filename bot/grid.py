@@ -3,7 +3,7 @@ outlook off it. Pure functions: no Discord, no network."""
 from dataclasses import dataclass, field, replace
 from datetime import date as _date, datetime, timezone
 
-from bot.models import Extraction, Override, Roster, Status
+from bot.models import Answer, Extraction, Override, Roster, Status
 
 MAX_PAST_DATES = 2
 MAX_DATES = 10
@@ -62,7 +62,7 @@ def message_time(message_id: str) -> datetime | None:
     return datetime.fromtimestamp(ms / 1000, timezone.utc)
 
 
-def _chat_is_newer(answer, override: Override) -> bool:
+def _chat_is_newer(answer: Answer, override: Override) -> bool:
     """A person's own later chat message beats an earlier button click."""
     if answer.inferred or not override.at:
         return False
@@ -107,7 +107,7 @@ def _latest_concern(grid: Grid) -> str:
         for person in grid.people:
             c = grid.cell(person, day)
             if c.status in ("maybe", "no") and c.note:
-                return f"{person}, {_label(day)}: {c.note}"
+                return f"{person}, {label(day)}: {c.note}"
     return ""
 
 
@@ -141,12 +141,6 @@ class DateOutlook:
     def workable(self) -> bool:
         return not self.gm_problem and len(self.players_out) <= self.roster.max_absent
 
-    @property
-    def rank_key(self):
-        # Workable first, then most yes, fewest no, fewest maybe, fewest silent, earliest.
-        return (not self.workable, -len(self.yes), len(self.no), len(self.maybe),
-                len(self.unknown), self.date)
-
 
 def date_outlooks(grid: Grid) -> list[DateOutlook]:
     out = []
@@ -166,10 +160,12 @@ def date_outlooks(grid: Grid) -> list[DateOutlook]:
 def best_date(grid: Grid) -> DateOutlook | None:
     """The best workable upcoming date, or None if none works yet."""
     options = [o for o in date_outlooks(grid) if o.workable]
-    return min(options, key=lambda o: o.rank_key) if options else None
+    # Most yes, then fewest no, fewest maybe, fewest silent, earliest.
+    return min(options, key=lambda o: (-len(o.yes), len(o.no), len(o.maybe), len(o.unknown),
+                                       o.date)) if options else None
 
 
-def _label(day: str) -> str:
+def label(day: str) -> str:
     d = _date.fromisoformat(day)
     return f"{d:%a} {d:%b} {d.day}"
 
@@ -182,9 +178,9 @@ def _short(name: str) -> str:
 
 
 def _with_note(day: str, cell: Cell) -> str:
-    text = _label(day)
+    text = label(day)
     if cell.inferred:
-        text += " (someone said so for them; unconfirmed)"
+        text += " (someone said this for them)"
     if cell.note:
         text += f" ({cell.note})"
     return text
@@ -203,7 +199,7 @@ def person_summary(grid: Grid, person: str) -> str:
         if cell.status:
             by_status[cell.status].append(_with_note(day, cell))
         else:
-            silent.append(_label(day))
+            silent.append(label(day))
 
     name = f"**{person}**"
     if by_status["yes"]:
@@ -229,7 +225,7 @@ def _join(items: list[str]) -> str:
 
 def date_detail(grid: Grid, day: str) -> str:
     """Everyone's answer for one date, with notes. Shown when a player picks a date."""
-    lines = [f"**{_label(day)}**"]
+    lines = [f"**{label(day)}**"]
     icons = {"yes": "✅", "maybe": "🤔", "no": "❌", None: "▫️"}
     for person in grid.people:
         c = grid.cell(person, day)
@@ -257,18 +253,20 @@ def outlook_text(grid: Grid, ext: Extraction) -> str:
 
     lines = [title.rstrip()] if title else []
     if grid.roster.guessed:
-        lines.append(f"-# GM guessed from the chat: {', '.join(map(_short, grid.roster.gms))}. "
-                     f"Register GMs with `/gametime role`.")
+        lines.append(f"-# Looks like {', '.join(map(_short, grid.roster.gms))} is GM. "
+                     f"(GM: `/gametime role` to confirm.)")
     if _valid(ext.confirmed_date) and ext.confirmed_date >= grid.today:
-        when = _label(ext.confirmed_date)
+        when = label(ext.confirmed_date)
         extra = f", {ext.proposed_time}" if ext.proposed_time else ""
-        lines.append(f"**Next session: {when}{extra}** (locked in)")
+        lines.append(f"🎲 **Game on: {when}{extra}!**")
     else:
-        extra = f" Proposed: {ext.proposed_time}." if ext.proposed_time else ""
-        lines.append(f"**Not locked in yet.** The options:{extra}")
+        extra = f" (proposed: {ext.proposed_time})" if ext.proposed_time else ""
+        lines.append(f"**No date yet**{extra}. Here's how each one looks:")
 
     for o in options:
         parts = [f"{len(o.yes)} yes"]
+        if o.yes and not (o.maybe or o.no or o.unknown):
+            parts.insert(0, "🎉 everyone's in")
         if o.maybe:
             parts.append(f"maybe: {', '.join(map(_short, o.maybe))}")
         if o.no:
@@ -276,13 +274,15 @@ def outlook_text(grid: Grid, ext: Extraction) -> str:
         if o.unknown:
             parts.append(f"no answer: {', '.join(map(_short, o.unknown))}")
         if o.inferred:
-            parts.append(f"{len(o.inferred)} inferred")
+            parts.append(f"{len(o.inferred)} unconfirmed")
         if o.gm_problem:
             parts.append(f"⚠️ GM {', '.join(map(_short, o.gms_out))} out")
+        elif o.roster.gms and all(g in o.yes for g in o.roster.gms):
+            parts.append("🎲 GM in")
         if len(o.players_out) > o.roster.max_absent:
             parts.append(f"⚠️ {len(o.players_out)} players out "
                          f"(this group plans for at most {o.roster.max_absent})")
-        lines.append(f"- {_label(o.date)}: " + " · ".join(parts))
+        lines.append(f"- {label(o.date)}: " + " · ".join(parts))
 
     if ext.open_question:
         lines.append(f"Waiting on: {ext.open_question}")

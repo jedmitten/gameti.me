@@ -133,28 +133,12 @@ function createEvent() {
       return slot >= this.day_start_slot && slot < this.day_end_slot;
     },
 
-    formatSlot(slot) {
-      const h = Math.floor(slot / 2);
-      const half = slot % 2 === 1;
-      const label = this.formatHour(h);
-      if (!half) return label;
-      const [num, suffix] = [label.slice(0, -2), label.slice(-2)];
-      return `${num}:30${suffix}`;
-    },
-
     get slotRangeLabel() {
       const slots = this.day_end_slot - this.day_start_slot;
       const hrs = Math.floor(slots / 2);
       const halfHr = slots % 2 === 1;
       if (!halfHr) return `${hrs} hr${hrs === 1 ? '' : 's'}`;
       return `${hrs}.5 hrs`;
-    },
-
-    formatHour(h) {
-      if (h === 0)  return '12am';
-      if (h < 12)  return h + 'am';
-      if (h === 12) return '12pm';
-      return (h - 12) + 'pm';
     },
 
     _slotFromX(x) {

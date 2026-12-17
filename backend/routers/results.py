@@ -1,9 +1,9 @@
 from collections import defaultdict
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter
 
-from ..database import get_db
-from ..slots import in_event_window, utc_to_local
+from ..database import get_db, load_open_event
+from ..slots import event_local
 
 router = APIRouter(tags=["results"])
 
@@ -11,16 +11,7 @@ router = APIRouter(tags=["results"])
 @router.get("/events/{event_id}/results")
 async def get_results(event_id: str):
     async with get_db() as db:
-        async with db.execute(
-            "SELECT * FROM events WHERE id = ?", (event_id,)
-        ) as cursor:
-            event = await cursor.fetchone()
-
-        if event is None:
-            raise HTTPException(status_code=404, detail="Event not found")
-
-        if event["deleted_at"] is not None:
-            raise HTTPException(status_code=410, detail="Event has been deleted")
+        event = await load_open_event(db, event_id)
 
         async with db.execute(
             "SELECT COUNT(*) as cnt FROM submissions WHERE event_id = ?", (event_id,)
@@ -38,13 +29,8 @@ async def get_results(event_id: str):
         ) as cursor:
             rows = await cursor.fetchall()
 
-        # The GM is the event creator, when they chose to answer as GM. A withdrawn
-        # submission leaves a dangling id behind, which counts as no GM.
-        async with db.execute(
-            "SELECT 1 FROM submissions WHERE id = ? AND event_id = ?",
-            (event["gm_submission_id"], event_id),
-        ) as cursor:
-            gm_id = event["gm_submission_id"] if await cursor.fetchone() else None
+    # The event creator's own answer, if they chose to answer as GM.
+    gm_id = event["gm_submission_id"]
 
     # Availability is stored in UTC, so it is converted back to the event's own local
     # grid and aggregated here rather than with a SQL GROUP BY: the UTC value of a given
@@ -54,16 +40,12 @@ async def get_results(event_id: str):
     tallies: dict[tuple[str, int], dict[str, int]] = defaultdict(lambda: {"yes": 0, "maybe": 0})
     gm_marks: dict[tuple[str, int], str] = {}
     for r in rows:
-        if not in_event_window(
-            r["avail_date"], r["slot"], event["timezone"],
-            event["window_start"], event["window_end"],
-            event["day_start_slot"], event["day_end_slot"],
-        ):
+        local = event_local(r["avail_date"], r["slot"], event)
+        if local is None:
             continue
-        local_date, local_slot = utc_to_local(r["avail_date"], r["slot"], event["timezone"])
-        tallies[(local_date, local_slot)][r["status"]] += 1
+        tallies[local][r["status"]] += 1
         if r["submission_id"] == gm_id:
-            gm_marks[(local_date, local_slot)] = r["status"]
+            gm_marks[local] = r["status"]
 
     # Options, not decisions: every slot is listed. The GM's answer and how many
     # can't make it are shown beside each one for the group to weigh.

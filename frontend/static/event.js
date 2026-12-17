@@ -1,6 +1,7 @@
 function eventPage() {
+  const eventId = window.location.pathname.split('/')[2];
   return {
-    eventId: window.location.pathname.split('/')[2],
+    eventId,
     event: null,
     loading: true,
     error: '',
@@ -23,8 +24,8 @@ function eventPage() {
     signInError: '',
 
     // GM: only the event creator's browser holds this event's admin token
-    gmAdminToken: localStorage.getItem('gm_admin_' + window.location.pathname.split('/')[2]),
-    asGm: true,
+    gmAdminToken: localStorage.getItem('gm_admin_' + eventId),
+    asGm: false,   // opt-in: answering as GM shows the creator's own availability
 
     // Session
     sessionToken: localStorage.getItem('session_token'),
@@ -47,9 +48,9 @@ function eventPage() {
     slotDragSnapshot: null,   // day's slots before the drag, for live preview
     slotDragMoved: false,     // did the pointer actually leave the anchor?
 
-    // Submission result
-    editToken: null,
-    copiedEdit: false,
+    // Submission result. Without an account, this browser remembers the edit
+    // token (and name) so the respondent can come back and change their answer.
+    editToken: localStorage.getItem('edit_' + eventId),
     submitting: false,
     submitError: '',
 
@@ -98,6 +99,20 @@ function eventPage() {
           } catch (e) {
             // Ignore — user hasn't submitted yet
           }
+        } else if (this.editToken) {
+          try {
+            const subRes = await fetch(`/api/events/${this.eventId}/submissions/me`, {
+              headers: { 'X-Edit-Token': this.editToken }
+            });
+            if (subRes.ok) {
+              this._loadSubmission(await subRes.json());
+              this.name = localStorage.getItem('edit_name_' + this.eventId) || '';
+              this.hasExistingSubmission = true;
+              this.submitStep = 'calendar';
+            } else if (subRes.status === 401 || subRes.status === 404) {
+              this._forgetEditToken();  // stale or withdrawn
+            }
+          } catch (e) { /* ignore: offline, try again later */ }
         }
       } catch (e) {
         this.error = 'Failed to load event. Please try again.';
@@ -109,6 +124,18 @@ function eventPage() {
         this.isDragging = false;
         this.endSlotDrag();
       });
+    },
+
+    _rememberEditToken(token) {
+      this.editToken = token;
+      localStorage.setItem('edit_' + this.eventId, token);
+      localStorage.setItem('edit_name_' + this.eventId, this.name.trim());
+    },
+
+    _forgetEditToken() {
+      this.editToken = null;
+      localStorage.removeItem('edit_' + this.eventId);
+      localStorage.removeItem('edit_name_' + this.eventId);
     },
 
     _loadSubmission(data) {
@@ -228,7 +255,7 @@ function eventPage() {
     },
 
     gmBadgeClass(gm) {
-      return { yes: 'yes-badge', maybe: 'maybe-badge', no: 'no-badge' }[gm] || '';
+      return gm ? gm + '-badge' : '';
     },
 
     async checkName() {
@@ -305,7 +332,7 @@ function eventPage() {
       }
     },
 
-    // A plain click (no drag) cycles the single cell: Yes → Maybe → No → clear.
+    // A plain click (no drag) cycles the single cell: Yes → Maybe → clear.
     toggleSlot(date, slot) {
       if (this.slotDragMoved) { this.slotDragMoved = false; return; }  // was a drag
       const current = (this.slots[date] && this.slots[date][slot]) || 'unset';
@@ -358,10 +385,7 @@ function eventPage() {
       const lo = Math.min(this.slotDragAnchor, slot);
       const hi = Math.max(this.slotDragAnchor, slot);
       const dateSlots = { ...(this.slotDragSnapshot || {}) };
-      for (let s = lo; s <= hi; s++) {
-        if (this.slotDragColor === 'unset') delete dateSlots[s];
-        else dateSlots[s] = this.slotDragColor;
-      }
+      for (let s = lo; s <= hi; s++) dateSlots[s] = this.slotDragColor;
       this.slots = { ...this.slots, [date]: dateSlots };
     },
 
@@ -401,12 +425,12 @@ function eventPage() {
           }
         }
 
-        const body = {
-          name: this.name.trim(),
-          availability,
-        };
+        // A returning respondent without an account edits in place with their
+        // edit token; everyone else submits (accounts update by session).
+        const editing = this.hasExistingSubmission && this.editToken && !this.sessionToken;
+        const body = editing ? { availability } : { name: this.name.trim(), availability };
 
-        if (this.wantRegister && !this.sessionUsername) {
+        if (!editing && this.wantRegister && !this.sessionUsername) {
           body.register = true;
           if (this.regEmail) body.email = this.regEmail;
           if (this.regPassphrase) body.passphrase = this.regPassphrase;
@@ -414,16 +438,25 @@ function eventPage() {
 
         const headers = { 'Content-Type': 'application/json' };
         if (this.sessionToken) headers['X-Session-Token'] = this.sessionToken;
+        if (editing) headers['X-Edit-Token'] = this.editToken;
         if (this.gmAdminToken) {
           headers['X-Admin-Token'] = this.gmAdminToken;
           body.as_gm = this.asGm;
         }
 
         const res = await fetch(`/api/events/${this.eventId}/submissions`, {
-          method: 'POST',
+          method: editing ? 'PUT' : 'POST',
           headers,
           body: JSON.stringify(body),
         });
+
+        if (editing && (res.status === 401 || res.status === 404)) {
+          // The remembered answer is gone (withdrawn or token stale): start fresh.
+          this._forgetEditToken();
+          this.hasExistingSubmission = false;
+          this.submitting = false;
+          return this.submit();
+        }
 
         if (res.status === 409) {
           const err = await res.json().catch(() => ({}));
@@ -450,7 +483,7 @@ function eventPage() {
         }
 
         const data = await res.json();
-        this.editToken = data.edit_token || null;
+        if (data.edit_token) this._rememberEditToken(data.edit_token);
 
         // If we registered, save session
         if (data.session_token) {
@@ -483,14 +516,14 @@ function eventPage() {
           method: 'DELETE',
           headers,
         });
-        if (res.status !== 204 && !res.ok) {
+        if (!res.ok) {
           const err = await res.json().catch(() => ({ detail: 'Failed to withdraw' }));
           throw new Error(err.detail || 'Failed to withdraw response');
         }
         // Clear local response state
         this.selectedDays = {};
         this.slots = {};
-        this.editToken = null;
+        this._forgetEditToken();
         this.hasExistingSubmission = false;
         this.showWithdrawConfirm = false;
         this.submitStep = 'withdrawn';
@@ -573,11 +606,13 @@ function eventPage() {
     },
 
     resetSubmit() {
+      // Without an account, "another response" is a different person: submit
+      // fresh rather than editing the answer this browser remembers.
+      if (!this.sessionToken) this.hasExistingSubmission = false;
       this.submitStep = 'name';
       this.name = this.sessionUsername || '';
       this.selectedDays = {};
       this.slots = {};
-      this.editToken = null;
       this.submitError = '';
       this.wantRegister = false;
       this.regEmail = '';
@@ -586,39 +621,10 @@ function eventPage() {
       this.withdrawError = '';
     },
 
-    async copyEditToken() {
-      if (!this.editToken) return;
-      const ok = await window.copyText(this.editToken);
-      if (!ok) return;
-      this.copiedEdit = true;
-      setTimeout(() => { this.copiedEdit = false; }, 2000);
-    },
-
-    formatHour(h) {
-      h = ((h % 24) + 24) % 24;
-      if (h === 0) return '12am';
-      if (h < 12) return h + 'am';
-      if (h === 12) return '12pm';
-      return (h - 12) + 'pm';
-    },
-
-    formatSlot(slot) {
-      const h = Math.floor(slot / 2);
-      const half = slot % 2 === 1;
-      const label = this.formatHour(h);
-      if (!half) return label;
-      return `${label.slice(0, -2)}:30${label.slice(-2)}`;
-    },
-
-    // A slot spans 30 minutes — render it as a start–end range, e.g. "2:30–3pm"
-    formatSlotRange(slot) {
-      return `${this.formatSlot(slot)}–${this.formatSlot(slot + 1)}`;
-    },
-
-    // A merged block spans slots [start..end] inclusive; the range end is the
-    // close of the last slot, e.g. slots 30–32 → "3pm–4:30pm".
+    // Slots [start..end] inclusive, as a range ending at the close of the last
+    // slot: slots 30–32 → "3pm–4:30pm"; one slot 29 → "2:30–3pm".
     formatBlockRange(startSlot, endSlot) {
-      return `${this.formatSlot(startSlot)}–${this.formatSlot(endSlot + 1)}`;
+      return `${formatSlot(startSlot)}–${formatSlot(endSlot + 1)}`;
     },
 
     formatDateLabel(date) {

@@ -17,6 +17,20 @@ async def get_db():
         yield db
 
 
+async def load_open_event(db, event_id: str):
+    """The event, for public and participant access: 404 if it never existed,
+    410 if it was archived."""
+    from fastapi import HTTPException
+
+    async with db.execute("SELECT * FROM events WHERE id = ?", (event_id,)) as cursor:
+        event = await cursor.fetchone()
+    if event is None:
+        raise HTTPException(status_code=404, detail="Event not found")
+    if event["deleted_at"] is not None:
+        raise HTTPException(status_code=410, detail="Event has been deleted")
+    return event
+
+
 _AVAILABILITY_UTC_KEY = "availability_stored_as_utc"
 
 

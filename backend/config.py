@@ -6,6 +6,8 @@ class Settings(BaseSettings):
         env_file=".env",
         env_file_encoding="utf-8",
         case_sensitive=False,
+        # .env is shared with the Discord bot (DISCORD_TOKEN, GAMETIME_*): ignore its keys.
+        extra="ignore",
     )
 
     secret_key: str

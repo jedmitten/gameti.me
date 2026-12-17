@@ -49,7 +49,7 @@
 
         <!-- Deleted banner -->
         <div x-show="deleted" class="alert alert-error mb-2" style="display:flex;flex-wrap:wrap;gap:.75rem;align-items:center;justify-content:space-between">
-          <span><strong>This event is deleted.</strong> Respondents can no longer see it. You can restore it until it expires.</span>
+          <span><strong>This event is deleted.</strong> Respondents can no longer see it. You can restore it at any time.</span>
           <button class="btn btn-primary btn-sm" :disabled="restoring" @click="restoreEvent()">
             <span x-show="restoring" class="spinner"></span>
             <span x-text="restoring ? 'Restoring…' : 'Restore event'"></span>
@@ -122,7 +122,7 @@
           <!-- Danger zone -->
           <div class="card" x-show="!deleted" style="border:1.5px solid var(--no-light)">
             <h3 class="admin-section-title" style="color:#991b1b">Danger Zone</h3>
-            <p class="text-sm text-muted mb-3">Delete this event. It becomes invisible to respondents, but you can restore it until it expires.</p>
+            <p class="text-sm text-muted mb-3">Delete this event. It becomes invisible to respondents, but you can restore it at any time.</p>
             <div x-show="!showDeleteConfirm">
               <button class="btn btn-danger" @click="showDeleteConfirm = true">Delete event</button>
             </div>

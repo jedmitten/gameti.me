@@ -4,14 +4,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from backend.slots import (
-    SLOTS_PER_DAY,
-    date_range,
-    event_grid,
-    in_event_window,
-    local_to_utc,
-    utc_to_local,
-)
+from backend.slots import SLOTS_PER_DAY, event_local, local_to_utc, utc_to_local
 from backend.timezones import TIMEZONES
 
 
@@ -87,55 +80,46 @@ def test_early_morning_in_tokyo_is_the_previous_day_in_utc():
 
 # ── window membership ────────────────────────────────────────────────────────
 
-_WIN = dict(event_tz="America/Chicago", window_start="2026-07-01",
-            window_end="2026-07-31", day_start_slot=16, day_end_slot=40)
+_EVENT = dict(timezone="America/Chicago", window_start="2026-07-01",
+              window_end="2026-07-31", day_start_slot=16, day_end_slot=40)
+
+
+def in_window(utc_day, utc_slot):
+    return event_local(utc_day, utc_slot, _EVENT) is not None
 
 
 def test_slot_inside_the_window_is_kept():
     utc_day, utc_slot = local_to_utc("2026-07-04", 20, "America/Chicago")
-    assert in_event_window(utc_day, utc_slot, **_WIN)
+    assert in_window(utc_day, utc_slot)
 
 
 def test_slot_outside_the_daily_hours_is_filtered():
     utc_day, utc_slot = local_to_utc("2026-07-04", 44, "America/Chicago")
-    assert not in_event_window(utc_day, utc_slot, **_WIN)
+    assert not in_window(utc_day, utc_slot)
 
 
 def test_day_end_slot_is_exclusive():
     inside = local_to_utc("2026-07-04", 39, "America/Chicago")
     outside = local_to_utc("2026-07-04", 40, "America/Chicago")
-    assert in_event_window(*inside, **_WIN)
-    assert not in_event_window(*outside, **_WIN)
+    assert in_window(*inside)
+    assert not in_window(*outside)
 
 
 def test_slot_outside_the_date_window_is_filtered():
     utc_day, utc_slot = local_to_utc("2026-08-05", 20, "America/Chicago")
-    assert not in_event_window(utc_day, utc_slot, **_WIN)
+    assert not in_window(utc_day, utc_slot)
 
 
 def test_window_membership_survives_a_utc_date_rollover():
     """A late event-local slot stored on the next UTC date is still in-window."""
     utc_day, utc_slot = local_to_utc("2026-07-04", 39, "America/Chicago")
     assert utc_day == "2026-07-05"      # stored a day later in UTC
-    assert in_event_window(utc_day, utc_slot, **_WIN)
+    assert in_window(utc_day, utc_slot)
 
 
-# ── grid helpers ─────────────────────────────────────────────────────────────
-
-def test_date_range_is_inclusive():
-    assert date_range("2026-07-01", "2026-07-03") == ["2026-07-01", "2026-07-02", "2026-07-03"]
-
-
-def test_date_range_single_day():
-    assert date_range("2026-07-01", "2026-07-01") == ["2026-07-01"]
-
-
-def test_event_grid_covers_every_selectable_cell():
-    grid = event_grid("2026-07-01", "2026-07-02", 16, 20)
-    assert grid == [
-        ("2026-07-01", 16), ("2026-07-01", 17), ("2026-07-01", 18), ("2026-07-01", 19),
-        ("2026-07-02", 16), ("2026-07-02", 17), ("2026-07-02", 18), ("2026-07-02", 19),
-    ]
+def test_in_window_slot_comes_back_in_event_time():
+    utc_day, utc_slot = local_to_utc("2026-07-04", 39, "America/Chicago")
+    assert event_local(utc_day, utc_slot, _EVENT) == ("2026-07-04", 39)
 
 
 def test_slots_per_day_is_48():

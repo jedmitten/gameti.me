@@ -14,7 +14,7 @@ represented on this grid. `tests/test_slots.py` enforces that property.
 Offsets are resolved per date, not per zone: 36 of the 64 offered zones observe
 daylight saving, so America/Los_Angeles is UTC-8 in January and UTC-7 in July.
 """
-from datetime import date as _date, datetime, timedelta, timezone
+from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 SLOTS_PER_DAY = 48
@@ -47,51 +47,20 @@ def local_to_utc(day: str, slot: int, tz: str) -> tuple[str, int]:
 
 def utc_to_local(day: str, slot: int, tz: str) -> tuple[str, int]:
     """A (date, slot) in UTC to the equivalent (date, slot) in `tz`."""
-    moment = datetime(
-        *(int(p) for p in day.split("-")),
-        hour=slot // 2,
-        minute=(slot % 2) * _MINUTES_PER_SLOT,
-        tzinfo=timezone.utc,
-    )
-    return _from_datetime(moment.astimezone(ZoneInfo(tz)))
+    return _from_datetime(_to_datetime(day, slot, "UTC").astimezone(ZoneInfo(tz)))
 
 
-def date_range(start: str, end: str) -> list[str]:
-    """Every ISO date from `start` to `end`, inclusive."""
-    first = _date.fromisoformat(start)
-    last = _date.fromisoformat(end)
-    return [(first + timedelta(days=n)).isoformat() for n in range((last - first).days + 1)]
+def event_local(utc_day: str, utc_slot: int, event) -> tuple[str, int] | None:
+    """A stored UTC slot as the event's own local (date, slot), or None when it
+    falls outside the event's current bounds.
 
-
-def event_grid(
-    window_start: str,
-    window_end: str,
-    day_start_slot: int,
-    day_end_slot: int,
-) -> list[tuple[str, int]]:
-    """Every selectable (date, slot) an event offers, in the event's own zone."""
-    return [
-        (day, slot)
-        for day in date_range(window_start, window_end)
-        for slot in range(day_start_slot, day_end_slot)
-    ]
-
-
-def in_event_window(
-    utc_day: str,
-    utc_slot: int,
-    event_tz: str,
-    window_start: str,
-    window_end: str,
-    day_start_slot: int,
-    day_end_slot: int,
-) -> bool:
-    """Whether a stored UTC slot falls inside the event's current bounds.
-
-    Availability is never deleted when an admin contracts a window — it is
+    Availability is never deleted when an admin contracts a window: it is
     filtered here at read time, so re-expanding the window restores it. The
-    check must happen after converting back to the event's zone, because the
-    UTC value of a given local hour shifts with daylight saving.
+    check happens after converting back to the event's zone, because the UTC
+    value of a given local hour shifts with daylight saving.
     """
-    day, slot = utc_to_local(utc_day, utc_slot, event_tz)
-    return window_start <= day <= window_end and day_start_slot <= slot < day_end_slot
+    day, slot = utc_to_local(utc_day, utc_slot, event["timezone"])
+    if event["window_start"] <= day <= event["window_end"] and \
+            event["day_start_slot"] <= slot < event["day_end_slot"]:
+        return day, slot
+    return None

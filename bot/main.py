@@ -14,21 +14,35 @@ import io
 import logging
 import os
 from dataclasses import replace
-from datetime import datetime
+from datetime import date, datetime
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import discord
 from discord import app_commands
 
-from bot.dates import parse_day
 from bot.extract import ClaudeExtractor, ExtractionRefused
-from bot.grid import Grid, _label, build_grid, date_detail, outlook_text, person_summary
+from bot.grid import Grid, build_grid, date_detail, label, outlook_text, person_summary
 from bot.models import ChatMessage, Extraction, Override, Roster
 from bot.render import render_png
-from bot.replies import REACTION, reaction_targets
 from bot.store import Store
 
 log = logging.getLogger("gametime.bot")
+
+
+def _load_dotenv(path: str = ".env") -> None:
+    """KEY=VALUE lines from .env, so `python -m bot.main` works locally.
+    Real environment variables win; Docker passes them in directly."""
+    if not Path(path).exists():
+        return
+    for line in Path(path).read_text().splitlines():
+        key, sep, value = line.strip().partition("=")
+        if sep and key and not key.startswith("#"):
+            os.environ.setdefault(key.strip(), value.strip().strip("'\""))
+
+
+if __name__ == "__main__":   # only when run as `python -m bot.main`, never on import (tests)
+    _load_dotenv()
 
 TZ = ZoneInfo(os.environ.get("GAMETIME_TZ", "America/Los_Angeles"))
 DEBOUNCE_SECONDS = int(os.environ.get("GAMETIME_DEBOUNCE_SECONDS", "20"))
@@ -40,6 +54,9 @@ PICK_DATE = "gt:pick"   # select menu: value is YYYY-MM-DD
 SET_PREFIX = "gt:set:"  # button: gt:set:<YYYY-MM-DD>:<yes|maybe|no>
 MY_ANSWERS = "gt:me"    # button: your own "is available ..." summary
 
+REACTION = "📅"         # marks each message that gave someone's availability
+_DAY_FORMATS = ("%b %d", "%B %d", "%m/%d")
+
 FAILED = "I couldn't read this channel's schedule just now. Try again in a minute."
 
 EMPTY = Extraction(session_label="", last_session_date="", people=[], candidate_dates=[],
@@ -48,6 +65,31 @@ EMPTY = Extraction(session_label="", last_session_date="", people=[], candidate_
 
 def today():
     return datetime.now(TZ).date()
+
+
+def parse_day(text: str, today: date) -> date:
+    """'2027-01-09', 'Jan 9', 'january 9' or '1/9'. A date without a year is
+    the next one on or after today. Raises ValueError otherwise."""
+    text = text.strip()
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        pass
+    for fmt in _DAY_FORMATS:
+        try:
+            parsed = datetime.strptime(text, fmt)
+        except ValueError:
+            continue
+        candidate = date(today.year, parsed.month, parsed.day)
+        return candidate if candidate >= today else date(today.year + 1, parsed.month, parsed.day)
+    raise ValueError(f"Couldn't read {text!r} as a date. Try 'Jan 9' or 2027-01-09.")
+
+
+def reaction_targets(ext: Extraction, grid: Grid) -> set[str]:
+    """Message ids cited by an answer on an upcoming date: these get 📅. A
+    message that speaks for others ("everyone but Will can do either day") counts too."""
+    upcoming = set(grid.future_dates)
+    return {a.message_id for a in ext.answers if a.date in upcoming}
 
 
 class ChannelRead:
@@ -196,7 +238,7 @@ class GameTimeBot(discord.Client):
     def render(self, ext: Extraction, grid: Grid) -> tuple[str, discord.File | None, discord.ui.View | None]:
         stamp = datetime.now(TZ).strftime("%b %-d, %-I:%M %p")
         content = (f"{outlook_text(grid, ext)}\n-# Updated {stamp}. "
-                   f"Pick a date below to see details or set your answer.")
+                   f"Just chat normally, I'll keep this up to date. Or pick a date below.")
         png = render_png(grid) if grid.people and grid.dates else None
         file = discord.File(io.BytesIO(png), filename="gametime.png") if png else None
         return content[:2000], file, status_controls(grid)
@@ -249,7 +291,7 @@ class GameTimeBot(discord.Client):
         grid = await self._grid_or_say_sorry(interaction)
         if grid:
             await interaction.followup.send(
-                f"Saved. {person_summary(grid, user.display_name)}", ephemeral=True)
+                f"Got it! {person_summary(grid, user.display_name)}", ephemeral=True)
 
 
 def status_controls(grid: Grid) -> discord.ui.View | None:
@@ -260,8 +302,8 @@ def status_controls(grid: Grid) -> discord.ui.View | None:
     view = discord.ui.View(timeout=None)
     view.add_item(discord.ui.Select(
         custom_id=PICK_DATE, row=0,
-        placeholder="See a date's details or set your answer…",
-        options=[discord.SelectOption(label=_label(d), value=d) for d in days],
+        placeholder="📅 Pick a date to see who's in, or answer",
+        options=[discord.SelectOption(label=label(d), value=d) for d in days],
     ))
     view.add_item(discord.ui.Button(label="My answers", emoji=REACTION, row=1,
                                     style=discord.ButtonStyle.secondary, custom_id=MY_ANSWERS))
@@ -270,11 +312,11 @@ def status_controls(grid: Grid) -> discord.ui.View | None:
 
 def answer_buttons(day: str) -> discord.ui.View:
     view = discord.ui.View(timeout=None)
-    for status, style in (("yes", discord.ButtonStyle.success),
-                          ("maybe", discord.ButtonStyle.secondary),
-                          ("no", discord.ButtonStyle.danger)):
-        view.add_item(discord.ui.Button(label=f"I'm a {status}" if status != "no" else "I can't",
-                                        style=style, custom_id=f"{SET_PREFIX}{day}:{status}"))
+    for status, text, style in (("yes", "✅ I'm in", discord.ButtonStyle.success),
+                                ("maybe", "🤔 Maybe", discord.ButtonStyle.secondary),
+                                ("no", "❌ Can't", discord.ButtonStyle.danger)):
+        view.add_item(discord.ui.Button(label=text, style=style,
+                                        custom_id=f"{SET_PREFIX}{day}:{status}"))
     return view
 
 
@@ -314,6 +356,22 @@ def _edit_stamp(messages: list[discord.Message]) -> str:
 def commands(bot: GameTimeBot) -> app_commands.Group:
     group = app_commands.Group(name="gametime", description="Who can make the next game")
 
+    async def day_or_reply(interaction: discord.Interaction, day: str) -> date | None:
+        """The parsed day, or None after telling the user why it didn't parse."""
+        try:
+            return parse_day(day, today())
+        except ValueError as e:
+            await interaction.response.send_message(str(e), ephemeral=True)
+            return None
+
+    async def may_manage_or_reply(interaction: discord.Interaction) -> bool:
+        if can_manage_roster(bot.store, str(interaction.channel.id), interaction):
+            return True
+        await interaction.response.send_message(
+            "Only this game's GMs, or someone with Manage Channels, can change the roster "
+            "and rules.", ephemeral=True)
+        return False
+
     @group.command(name="next", description="Next session: availability as text, a calendar "
                                             "image, and a date picker")
     @app_commands.describe(private="Only you see it")
@@ -352,12 +410,8 @@ def commands(bot: GameTimeBot) -> app_commands.Group:
                                   for s in ("yes", "maybe", "no")])
     async def set_cmd(interaction: discord.Interaction, day: str,
                       answer: app_commands.Choice[str], note: str = ""):
-        try:
-            d = parse_day(day, today())
-        except ValueError as e:
-            await interaction.response.send_message(str(e), ephemeral=True)
-            return
-        await bot.set_answer(interaction, d.isoformat(), answer.value, note)
+        if d := await day_or_reply(interaction, day):
+            await bot.set_answer(interaction, d.isoformat(), answer.value, note)
 
     @group.command(name="role", description="Register someone as GM or player for this "
                                             "channel's game, or take them off")
@@ -367,12 +421,9 @@ def commands(bot: GameTimeBot) -> app_commands.Group:
                                 app_commands.Choice(name="None (remove)", value="none")])
     async def role_cmd(interaction: discord.Interaction, member: discord.Member,
                        role: app_commands.Choice[str]):
-        channel_id = str(interaction.channel.id)
-        if not can_manage_roster(bot.store, channel_id, interaction):
-            await interaction.response.send_message(
-                "Only this game's GMs, or someone with Manage Channels, can change the roster.",
-                ephemeral=True)
+        if not await may_manage_or_reply(interaction):
             return
+        channel_id = str(interaction.channel.id)
         value = None if role.value == "none" else role.value
         bot.store.set_role(channel_id, str(member.id), member.display_name, value)
         # Public: the table should see who's on the roster.
@@ -393,22 +444,16 @@ def commands(bot: GameTimeBot) -> app_commands.Group:
     async def rules_cmd(interaction: discord.Interaction,
                         gms_needed: app_commands.Choice[str] | None = None,
                         max_absent: app_commands.Range[int, 0, 20] | None = None):
-        channel_id = str(interaction.channel.id)
-        if not can_manage_roster(bot.store, channel_id, interaction):
-            await interaction.response.send_message(
-                "Only this game's GMs, or someone with Manage Channels, can change the rules.",
-                ephemeral=True)
+        if not await may_manage_or_reply(interaction):
             return
+        channel_id = str(interaction.channel.id)
         bot.store.set_rules(channel_id, gms_needed.value if gms_needed else None, max_absent)
         await interaction.response.send_message(roster_text(bot.store.roster(channel_id)))
         bot.schedule_update(interaction.channel.id, delay=0)
 
     @group.command(name="clear", description="Remove your own answer for a date")
     async def clear(interaction: discord.Interaction, day: str):
-        try:
-            d = parse_day(day, today())
-        except ValueError as e:
-            await interaction.response.send_message(str(e), ephemeral=True)
+        if not (d := await day_or_reply(interaction, day)):
             return
         bot.store.clear_override(str(interaction.channel.id), str(interaction.user.id),
                                  d.isoformat())

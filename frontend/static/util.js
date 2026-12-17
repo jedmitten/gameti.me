@@ -30,3 +30,18 @@ window.copyText = async function copyText(text) {
     return false;
   }
 };
+
+// Time labels shared across pages. Slots are half hours since midnight; slot 48
+// is the midnight that ends the day, so hours wrap ("12am", not "12pm").
+window.formatHour = function formatHour(h) {
+  h = ((h % 24) + 24) % 24;
+  if (h === 0) return '12am';
+  if (h < 12) return h + 'am';
+  if (h === 12) return '12pm';
+  return (h - 12) + 'pm';
+};
+
+window.formatSlot = function formatSlot(slot) {
+  const label = formatHour(Math.floor(slot / 2));
+  return slot % 2 ? `${label.slice(0, -2)}:30${label.slice(-2)}` : label;
+};

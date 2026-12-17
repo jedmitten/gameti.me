@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Optional
 import uuid
 
@@ -8,7 +8,7 @@ from pydantic import BaseModel, field_validator, model_validator
 
 from ..config import settings
 from ..crypto import decrypt, encrypt, generate_token, hash_token, verify_token
-from ..database import get_db
+from ..database import get_db, load_open_event
 from ..timezones import TIMEZONES, is_valid_timezone
 from ..limiter import limiter
 
@@ -19,12 +19,6 @@ router = APIRouter(tags=["events"])
 async def list_timezones():
     """The zones an event may use — the picker is populated from this."""
     return {"timezones": list(TIMEZONES)}
-
-
-def _ensure_available(row) -> None:
-    """Reject soft-deleted or expired events for public/participant access."""
-    if row["deleted_at"] is not None:
-        raise HTTPException(status_code=410, detail="Event has been deleted")
 
 
 async def _load_event_for_admin(db, event_id: str, admin_token: str, allow_deleted: bool = False):
@@ -156,15 +150,7 @@ async def create_event(request: Request, body: CreateEventRequest):
 @router.get("/events/{event_id}")
 async def get_event(event_id: str):
     async with get_db() as db:
-        async with db.execute(
-            "SELECT * FROM events WHERE id = ?", (event_id,)
-        ) as cursor:
-            row = await cursor.fetchone()
-
-    if row is None:
-        raise HTTPException(status_code=404, detail="Event not found")
-
-    _ensure_available(row)
+        row = await load_open_event(db, event_id)
 
     return {
         "id": row["id"],

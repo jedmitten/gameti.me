@@ -115,9 +115,9 @@ to directly in issues and PRs. Status is what the test suite currently enforces:
 |---|---|---|
 | R1 | View an event's title, description, timezone, date window and daily hours | Done |
 | R2 | Mark availability **Yes** / **Maybe** per 30-minute slot; anything unmarked counts as unavailable | Done |
-| R3 | Receive an edit token to amend or withdraw the response later | Done |
-| R4 | View aggregate results, ranked by `yes × 2 + maybe` | Done |
-| R5 | Never see another respondent's name or individual answers | Done |
+| R3 | Amend or withdraw the response later: the browser remembers an edit token | Done |
+| R4 | View aggregate results: yes / maybe / can't counts per slot, listed by most open | Done |
+| R5 | Never see another respondent's name or individual answers, except the event creator's own answer when they choose to answer as GM (E10) | Done |
 | R6 | Be blocked from using a name registered to an account without signing in | Done |
 | R7 | Be refused submissions outside the event's current window or daily hours | Done |
 
@@ -147,10 +147,9 @@ to directly in issues and PRs. Status is what the test suite currently enforces:
 | E7 | Unarchive an event, bringing responses back intact | WIP |
 | E8 | Copy an event's settings into a fresh event with its own tokens and no responses | Done |
 | E9 | **Cannot** destroy an event's data permanently — that is reserved to the platform admin | Done |
+| E10 | Answer as **GM**, opt-in: only the creator's browser (which remembers the admin token) sees "I'm the GM". If ticked, every result slot shows "GM can / maybe / can't". Nobody else's answers are ever shown | Done |
 
 ### Platform admin — an account flagged `is_admin`, moderation only
-
-> **"Site admin" and "platform admin" mean the same thing.** There is one administrative role for the instance. The former shared-secret site admin was folded into the platform admin, which already performed the same operation with a stronger implementation.
 
 | ID | Capability | Status |
 |---|---|---|
@@ -166,7 +165,7 @@ to directly in issues and PRs. Status is what the test suite currently enforces:
 
 | ID | Invariant | Status |
 |---|---|---|
-| X1 | No individual response is ever exposed to any actor, at any privilege level | Done |
+| X1 | No individual response is ever exposed to any actor, at any privilege level. The one exception is consented: the event creator may show **their own** answer as GM (E10) | Done |
 | X2 | Title, description, username and email are encrypted at rest; lookups go through HMAC | Done |
 | X3 | Admin, edit and session tokens are stored only as SHA-256 hashes | Done |
 | X4 | Login failure is indistinguishable between an unknown user and a wrong passphrase | Done |
@@ -179,11 +178,8 @@ These are unresolved and deliberately not implemented either way.
 
 | ID | Question |
 |---|---|
-| O1 | **Event expiry.** `expires_at` is currently a read-time `410` anchored to *creation*, and nothing ever deletes an expired event — there is no scheduled job and no deletion on access. An event whose window ends more than `EVENT_EXPIRY_DAYS` out therefore stops serving while its window is still open, which conflicts with E3. Options: drop the gate entirely, or re-anchor it to `window_end` and make it perform a real delete. |
-| O2 | **Timezone validation.** The `timezone` field is only length-checked; `"Not/A/Real/Zone"` is accepted and echoed back to clients that must render times from it. |
 | O4 | **Renaming vs. platform-admin promotion.** Login sets `is_admin=1` whenever an account's *current* username matches `PLATFORM_ADMIN_USERNAME`, and never sets it back to `0`. Adding A8 therefore creates an escalation path: the admin renames away and keeps admin, the reserved name is released, and whoever claims it next is promoted on their next login. A8 should not ship until this is resolved — by pinning admin to an account id, or by demoting on rename. |
 | O5 | **Renaming vs. past responses.** `submissions.name_hmac` is derived from the name used at submission time, so a rename leaves old responses keyed to the old name. If someone else then claims that name, they collide on `UNIQUE(event_id, name_hmac)` in any event where the original holder already responded, and are refused with a 409. |
-| O3 | **Archive vs. expiry overlap.** Unarchiving (E7) is currently gated on the expiry clock from O1. If O1 changes, that gate needs a decision of its own. |
 
 ---
 
@@ -215,6 +211,14 @@ docker compose up -d
 
 ## Usage
 
+### Scheduling a game, start to finish
+
+GameTime presents options, not decisions: it lays out every slot and flags the facts, and never filters or picks. The group decides.
+
+- **GM or organiser:** create the event and send the share link to your players. This browser remembers the event, so when you add your own times you can tick **I'm the GM** to show the group when you're free. Watch the results, then agree a time together.
+- **Player:** open the link, enter a name, and tap Yes / Maybe on the times you could play. This browser remembers your answer: come back to the same link to change it.
+- **Results:** each slot shows yes / maybe / how many can't and, if the creator answered as GM, the GM's answer.
+
 ### Creating an Event
 
 1. Visit the home page and click **Create Event**.
@@ -222,9 +226,9 @@ docker compose up -d
 3. Select your **timezone** — auto-detected from your browser, editable.
 4. Pick the **availability window**: start and end date using the calendar picker. Respondents can mark any day within this range.
 5. Set **daily time bounds**: the earliest and latest time (in 30-minute increments) respondents may select each day (e.g. 8:00 am – 9:00 pm).
-6. Submit. You receive two things — **save both**:
+6. Submit. You receive two things:
    - **Share URL** — send this to everyone you want responses from.
-   - **Admin token** — gives you access to the admin panel. It is shown exactly once and not stored in recoverable form; if lost, you cannot manage the event.
+   - **Admin token** — gives you access to the admin panel. This browser remembers it, but save a copy: it is not stored in recoverable form, and without it you cannot manage the event from another device.
 
 ### Submitting Availability
 
@@ -233,15 +237,15 @@ docker compose up -d
 3. Optionally check **"Save this name for future events"** and provide an email + passphrase to create a persistent account inline.
 4. The calendar shows every month in the event window. Click days to select them (click again to deselect; click and drag to select a range).
 5. For each selected day, a time strip appears in 30-minute slots. Click a slot to cycle through: **unset → Yes → Maybe → unset**, or click-drag across slots to paint a range at once. Use the **All Yes / All Maybe / Clear** buttons to mark an entire day at once. Slots left unset count as unavailable.
-6. Submit. Ephemeral users receive an **edit token link** — save it to update your response later. Account holders can return via **My Account**.
+6. Submit. Without an account, this browser remembers your answer: open the same link again to change or withdraw it. Account holders can return from any device via **My Account**.
 
 ### Viewing Results
 
 The **See Results** tab is visible to anyone with the share URL.
 
-- A **heat-map calendar** colors each day by overall score (`yes × 2 + maybe`).
-- Click any day to see the **time breakdown** — yes / maybe counts per 30-minute slot.
-- A **ranked list** of the top time slots appears below the calendar.
+- A **heat-map calendar** colors each day by overall availability (`yes × 2 + maybe`).
+- Click any day to see the **time breakdown** — yes / maybe / can't counts per 30-minute slot, and the GM's answer if the creator answered as GM.
+- **Most open times** lists the slots with the most people free. Nothing is hidden or ranked away.
 - The results page refreshes automatically every 30 seconds.
 
 No names are shown at any point. The page shows only aggregate counts.
@@ -271,14 +275,14 @@ Access the admin panel at `/admin/{event_id}` — paste your admin token when pr
 
 The admin panel (all actions authenticated with the admin token) supports:
 - Total number of respondents (no names, no individual data)
-- Event window and expiry date
+- Event window
 - A link to the public results view
 - **Edit Event** (`PUT /events/{id}`) — change the title, description, timezone, date window, or daily time bounds. The window may be extended or contracted in either direction at any time. Responses that fall outside the new bounds are hidden from results rather than deleted, so re-expanding the window brings the original answers back. While an answer is hidden it is also frozen: a respondent editing their response during a contraction replaces only the slots currently visible to them, and cannot alter or clear the hidden ones.
-- **Delete Event** (`DELETE /events/{id}`) — a **recoverable** soft delete. The event immediately disappears for respondents (public pages return `410 Gone`) but its data is retained.
-- **Restore Event** (`POST /events/{id}/restore`) — undo a delete; responses come back intact. Restore is possible until the event's expiry date.
+- **Archive Event** (`POST /events/{id}/archive`) — a **recoverable** soft delete. The event immediately disappears for respondents (public pages return `410 Gone`) but its data is retained.
+- **Unarchive Event** (`POST /events/{id}/unarchive`) — responses come back intact, at any time. (The older `DELETE /events/{id}` and `POST /events/{id}/restore` routes still work.)
 - **Copy Event** (`POST /events/{id}/copy`) — duplicate an event's settings into a brand-new event with its own share URL and admin token and no responses.
 
-There is no way to recover a lost admin token. If lost, the event continues to work for respondents but cannot be managed by the creator. Events auto-delete after the configured expiry period (default: 90 days after the last day in the window).
+There is no way to recover a lost admin token. If lost, the event continues to work for respondents but cannot be managed by the creator. Events do not expire.
 
 ### Platform Admin
 
@@ -286,10 +290,10 @@ There is no way to recover a lost admin token. If lost, the event continues to w
 
 An optional **platform admin** is a real user account with an elevated role, used for moderation across the whole instance. It provides a dashboard at **`/platform-admin`**.
 
-**Bootstrap:** set `PLATFORM_ADMIN_USERNAME` to the username you want promoted, register that username normally at `/me` (or log in if it already exists), and it is flagged as admin on the next login. Leave the variable empty to disable the platform admin entirely.
+**Bootstrap:** set `PLATFORM_ADMIN_USERNAME` to the username you want promoted, register that username at `/me` (or log in if it already exists), and it is flagged as admin at registration or on the next login. Leave the variable empty to disable the platform admin entirely.
 
 **Scope — moderation only, and anonymity is preserved:**
-- **Events:** list all events — titles and descriptions are decrypted so that abusive content can actually be identified, alongside dates, respondent counts, expiry and deleted status — and **delete / restore** any event. Individual responses are **never** exposed; only aggregate respondent counts.
+- **Events:** list all events — titles and descriptions are decrypted so that abusive content can actually be identified, alongside dates, respondent counts and archived status — and **archive / unarchive** any event. Search filters the 200 most recent events. Individual responses are **never** exposed; only aggregate respondent counts.
 - **Users:** **reset a passphrase** or **delete an account**, acting by username (no browsing of other users' emails or PII).
 
 The platform admin **cannot see who answered what** — the app's anonymity guarantee holds even here. Event *content* is visible because moderation requires it, but respondent *answers* are not. It also cannot edit event content or read user PII; those were deliberately left out of scope. All actions authenticate with the admin's elevated **session token** (`X-Session-Token`), not a shared secret.
@@ -339,7 +343,6 @@ All configuration is via environment variables (or a `.env` file in the project 
 | `PLATFORM_ADMIN_USERNAME` | No | _(empty)_ | Username promoted to platform admin (moderation dashboard at `/platform-admin`). Register/log in as this user to activate. Empty disables it. |
 | `BASE_URL` | Yes | `http://localhost:8000` | Public-facing URL with no trailing slash. Used in recovery email links. |
 | `DB_PATH` | No | `data/gametime.db` | Path to SQLite database file. The directory is created automatically. |
-| `EVENT_EXPIRY_DAYS` | No | `90` | Days after creation before an event auto-deletes. |
 | `SMTP_HOST` | No | _(empty)_ | SMTP server hostname. Leave empty to disable email; recovery tokens print to stdout instead. |
 | `SMTP_PORT` | No | `587` | SMTP port. |
 | `SMTP_USER` | No | _(empty)_ | SMTP username. |
@@ -380,13 +383,15 @@ To restore, stop the container, replace `data/gametime.db` with your backup, and
 python -m pytest tests/ -v
 ```
 
-The suite covers all API endpoints, CRUD flows, privacy invariants, and end-to-end scenarios. Tests run against a throwaway SQLite file in a temporary directory and do not touch the production database.
+The suite covers all API endpoints, CRUD flows, privacy invariants, end-to-end scenarios, and the Discord bot (with Discord and Claude faked). Tests run against a throwaway SQLite file in a temporary directory and do not touch the production database.
 
 Run tests before deploying any local changes:
 
 ```bash
 python -m pytest tests/ -q && docker compose up -d --build
 ```
+
+Bot extraction quality is measured separately against a real, private transcript: `python -m evals.bot_extraction --runs 3` (needs `ANTHROPIC_API_KEY` and the gitignored `data/eval/` files; each run is a paid model call).
 
 ### Database
 
@@ -400,13 +405,11 @@ Useful queries:
 
 ```sql
 -- Active events
-SELECT id, window_start, window_end, expires_at FROM events ORDER BY created_at DESC;
+SELECT id, window_start, window_end, deleted_at FROM events ORDER BY created_at DESC;
 
 -- Respondent counts per event
 SELECT event_id, COUNT(*) as respondents FROM submissions GROUP BY event_id;
 
--- Delete expired events manually (the app does this on access, not on a schedule)
-DELETE FROM events WHERE expires_at < datetime('now');
 ```
 
 Note: event titles, descriptions, and usernames are AES-256-GCM encrypted in the database. They are not readable via direct SQL queries without the `SECRET_KEY`.
@@ -419,14 +422,7 @@ Contributions are welcome. Please open an issue before starting significant work
 
 ### Development setup
 
-```bash
-git clone https://github.com/jedmitten/gameti.me.git
-cd gameti.me
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env  # fill in SECRET_KEY
-uvicorn backend.main:app --reload --port 8000
-```
+See [Local development](#local-development).
 
 ### Guidelines
 
@@ -460,8 +456,9 @@ Please do not open a public GitHub issue for security vulnerabilities. Email the
 
 `bot/` is a Discord bot for a known group, like a tabletop campaign. It reads a
 scheduling channel, uses Claude to work out each person's Yes / Maybe / No per
-proposed date, and posts the grid as an image with a short outlook: the best
-date so far and who it's waiting on.
+proposed date, and posts the grid as an image with an outlook that lists every
+upcoming date with its facts: who's in, who's out, who hasn't answered, and who
+it's waiting on.
 
 **Tell the group first.** The bot sends the channel's recent messages to
 Anthropic's Claude API. `/gametime watch` says so publicly in the channel, but
@@ -482,13 +479,18 @@ the channel whose members wrote the messages. Its data lives in its own
 | `/gametime roster` | Shows the GMs, players and rules. |
 | `/gametime clear <day>` / `/gametime unwatch` | Undo either one. |
 
+**Players need no commands.** They just talk in the channel. A 📅 reaction means
+the bot counted their message. **My answers** on the pinned grid shows what it
+heard, and the date picker's ✅ / 🤔 / ❌ buttons fix anything it got wrong.
+
 The bot works out which session is being scheduled from the dates in the chat.
 Once a locked-in date has passed, it treats that session as played and moves on
 to the next round of scheduling.
 
-The best date must meet the channel's rules: by default every GM is there and
-at most one player is out. Until a GM is registered, the bot guesses from the
-chat and says so. Current GMs or anyone with Manage Channels can change the
+Each date is checked against the channel's rules (by default every GM is there
+and at most one player is out). A date that breaks them is flagged ⚠️, never
+hidden or picked: the group decides. Until a GM is registered, the bot guesses
+from the chat and says so. Current GMs or anyone with Manage Channels can change the
 roster and rules; before any GM is registered, anyone can.
 
 Cells with a dashed border were inferred from someone else's message (for
@@ -501,10 +503,21 @@ person. Past dates fade out.
    on **Message Content Intent**.
 2. OAuth2 → URL Generator: scopes `bot` and `applications.commands`; permissions
    View Channels, Send Messages, Attach Files, Read Message History, Add
-   Reactions, plus
-   Manage Messages if you want the live grid pinned. Invite it to your server.
+   Reactions, plus Manage Messages if you want the live grid pinned. Invite it
+   to a test server first.
 3. Set `DISCORD_TOKEN` and `ANTHROPIC_API_KEY` in `.env`, then
    `docker compose --profile bot up -d`, or `python -m bot.main` locally.
+4. In the channel: `/gametime watch`, then `/gametime role @yourGM GM`.
 
-Each refresh sends up to the last 300 messages to Claude, and only when
-something changed. An unchanged channel reuses the cached result.
+| Variable | Default | Description |
+|---|---|---|
+| `DISCORD_TOKEN` | _(required)_ | The bot's token from the Developer Portal. |
+| `ANTHROPIC_API_KEY` | _(required)_ | Claude API key used to read the chat. |
+| `GAMETIME_TZ` | `America/Los_Angeles` | The group's timezone, for "today" and message times. |
+| `GAMETIME_DEBOUNCE_SECONDS` | `20` | Quiet time before the grid refreshes. |
+| `GAMETIME_HISTORY_LIMIT` | `300` | How many recent messages are read. |
+| `GAMETIME_BOT_DB` | `data/bot.sqlite` | The bot's own database. |
+
+Each refresh sends up to `GAMETIME_HISTORY_LIMIT` recent messages to Claude,
+and only when something changed or the day rolled over. An unchanged channel
+reuses the cached result.

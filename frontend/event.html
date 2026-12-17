@@ -129,7 +129,7 @@
 
             <!-- Instruction -->
             <div class="alert alert-info mb-2">
-              Click or drag to select days. For each day, click or drag across times to mark them Yes, or click a slot again for Maybe (click once more to clear). Anything left unmarked counts as unavailable.
+              Tap or drag across the days you could play, then across times: once = ✅ yes, twice = 🤔 maybe, three times = clear. Blank means you can't.
             </div>
 
             <!-- Calendar -->
@@ -281,29 +281,15 @@
           <div x-show="submitStep === 'done'">
             <div class="card">
               <div class="alert alert-success mb-3">
-                Your availability has been submitted!
+                🎲 You're in, <strong x-text="name || sessionUsername"></strong>! Your times are saved.
               </div>
 
-              <div x-show="editToken && !sessionUsername">
-                <div class="form-group">
-                  <label>Edit Token</label>
-                  <p class="text-sm text-muted mb-1">Save this token to update your response later.</p>
-                  <div class="token-row">
-                    <div class="token-box" style="flex:1" x-text="editToken"></div>
-                    <button
-                      class="btn btn-secondary btn-sm copy-btn"
-                      @click="copyEditToken()"
-                      x-text="copiedEdit ? 'Copied!' : 'Copy'"
-                    ></button>
-                  </div>
-                </div>
-                <div class="alert alert-warning">
-                  Save your edit token — you will need it to update your response.
-                </div>
-              </div>
+              <p class="text-sm text-muted" x-show="!sessionUsername">
+                This browser remembers your answer. Come back to this link anytime to change it.
+              </p>
 
               <div class="flex gap-2 items-center mt-2" style="flex-wrap:wrap">
-                <button class="btn btn-secondary" @click="switchTab('results')">See Results</button>
+                <button class="btn btn-primary" @click="switchTab('results')">See who else can play →</button>
                 <button class="btn btn-secondary" @click="resetSubmit()">Submit another response</button>
               </div>
 
@@ -358,7 +344,7 @@
             <!-- Summary -->
             <div class="results-summary">
               <div class="count-badge">
-                <strong x-text="results && results.respondent_count"></strong> respondent(s)
+                <strong x-text="results && (results.respondent_count === 1 ? '1 person has answered' : results.respondent_count + ' people have answered')"></strong>
               </div>
             </div>
 
@@ -403,7 +389,7 @@
               <div class="hour-grid">
                 <template x-for="slot in getDaySlots(selectedResultDay)" :key="slot.slot">
                   <div style="min-width:120px; padding:.5rem .75rem; border:1px solid var(--color-border); border-radius:6px; background:white">
-                    <div style="font-weight:600; font-size:.85rem; margin-bottom:.3rem" x-text="formatSlotRange(slot.slot)"></div>
+                    <div style="font-weight:600; font-size:.85rem; margin-bottom:.3rem" x-text="formatBlockRange(slot.slot, slot.slot)"></div>
                     <div class="flex gap-1" style="flex-wrap:wrap">
                       <span class="yes-badge" x-text="slot.yes + ' yes'"></span>
                       <span class="maybe-badge" x-text="slot.maybe + ' maybe'"></span>
@@ -416,13 +402,12 @@
               </div>
             </div>
 
-            <!-- Top 5 slots -->
+            <!-- The most open times: options for the group, not a pick -->
             <div class="card" x-show="results && results.slots && results.slots.length > 0">
-              <h2 style="font-size:1rem; font-weight:600; margin-bottom:1rem;">Top Time Slots</h2>
+              <h2 style="font-size:1rem; font-weight:600; margin-bottom:1rem;">Most open times</h2>
               <ul class="slot-list">
-                <template x-for="(slot, idx) in topSlots" :key="slot.date + '-' + slot.startSlot">
+                <template x-for="slot in topSlots" :key="slot.date + '-' + slot.startSlot">
                   <li class="slot-item">
-                    <span class="slot-rank" x-text="'#' + (idx+1)"></span>
                     <span style="flex:1; font-weight:500; font-size:.9rem">
                       <span x-text="formatDateLabel(slot.date)"></span>
                       &nbsp;
@@ -432,7 +417,7 @@
                     <span class="maybe-badge" x-text="slot.maybe + ' maybe'"></span>
                     <span class="no-badge" x-show="slot.unavailable > 0" x-text="slot.unavailable + ' can\'t'"></span>
                     <span :class="gmBadgeClass(slot.gm)" x-show="slot.gm" x-text="gmBadge(slot.gm)"></span>
-                    <span class="text-muted text-sm" x-text="'score: ' + slot.score"></span>
+                    <span class="yes-badge" x-show="results.respondent_count > 1 && slot.yes === results.respondent_count">🎉 everyone</span>
                   </li>
                 </template>
               </ul>

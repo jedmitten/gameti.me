@@ -14,8 +14,9 @@ from fastapi import APIRouter, Header, HTTPException
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
-from ..crypto import decrypt, hash_passphrase, hash_token, hmac_username
+from ..crypto import decrypt, hash_passphrase, hmac_username
 from ..database import get_db
+from ..sessions import get_session_account
 
 router = APIRouter(tags=["platform-admin"])
 
@@ -27,28 +28,7 @@ async def _require_admin(db, session_token: Optional[str]):
     if not session_token:
         raise HTTPException(status_code=401, detail="Session token required")
 
-    async with db.execute(
-        "SELECT account_id, expires_at FROM account_sessions WHERE token_hash = ?",
-        (hash_token(session_token),),
-    ) as cursor:
-        session = await cursor.fetchone()
-
-    if session is None:
-        raise HTTPException(status_code=401, detail="Invalid session token")
-
-    expiry = datetime.fromisoformat(session["expires_at"])
-    if expiry.tzinfo is None:
-        expiry = expiry.replace(tzinfo=timezone.utc)
-    if datetime.now(tz=timezone.utc) > expiry:
-        raise HTTPException(status_code=401, detail="Session expired")
-
-    async with db.execute(
-        "SELECT id, is_admin FROM accounts WHERE id = ?", (session["account_id"],)
-    ) as cursor:
-        account = await cursor.fetchone()
-
-    if account is None:
-        raise HTTPException(status_code=401, detail="Account not found")
+    account = await get_session_account(session_token, db)
     if not account["is_admin"]:
         raise HTTPException(status_code=403, detail="Platform admin privileges required")
 
@@ -72,18 +52,11 @@ async def admin_status(
     if not x_session_token:
         return {"is_admin": False}
     async with get_db() as db:
-        async with db.execute(
-            "SELECT account_id, expires_at FROM account_sessions WHERE token_hash = ?",
-            (hash_token(x_session_token),),
-        ) as cursor:
-            session = await cursor.fetchone()
-        if session is None:
-            return {"is_admin": False}
-        async with db.execute(
-            "SELECT is_admin FROM accounts WHERE id = ?", (session["account_id"],)
-        ) as cursor:
-            account = await cursor.fetchone()
-    return {"is_admin": bool(account and account["is_admin"])}
+        try:
+            account = await get_session_account(x_session_token, db)
+        except HTTPException:
+            return {"is_admin": False}   # unknown or expired session
+    return {"is_admin": bool(account["is_admin"])}
 
 
 @router.get("/platform-admin/events")

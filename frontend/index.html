@@ -32,7 +32,7 @@
               <div class="form-group">
                 <label for="event-title">Title</label>
                 <input id="event-title" type="text" class="input"
-                  placeholder="e.g. Team dinner, Kickoff meeting…"
+                  placeholder="e.g. L5R session 12, Friday one-shot…"
                   x-model="title" maxlength="200" autofocus>
               </div>
               <div class="form-group" style="margin-bottom:0">
@@ -303,12 +303,11 @@
       <!-- SUCCESS STEP -->
       <div x-show="step === 'success'" x-cloak>
         <div style="max-width:520px;margin:0 auto">
-          <div class="alert alert-success mb-2">Event created!</div>
+          <div class="alert alert-success mb-2">🎉 Your game is ready. Send this link to your players:</div>
 
           <div class="card">
             <div class="form-group">
               <label>Share URL</label>
-              <p class="text-xs text-muted mb-1">Send this to everyone you want responses from.</p>
               <div class="token-row">
                 <div class="token-box" style="flex:1" x-text="result && result.share_url"></div>
                 <button class="btn btn-secondary btn-sm copy-btn"
@@ -319,7 +318,7 @@
 
             <div class="form-group" style="margin-bottom:0">
               <label>Admin token</label>
-              <p class="text-xs text-muted mb-1">Keep this secret — it lets you manage and delete the event.</p>
+              <p class="text-xs text-muted mb-1">Lets you change or delete this event. Keep it secret. This browser remembers it; save a copy just in case.</p>
               <div class="token-row">
                 <div class="token-box" style="flex:1" x-text="result && result.admin_token"></div>
                 <button class="btn btn-secondary btn-sm copy-btn"
@@ -329,13 +328,9 @@
             </div>
           </div>
 
-          <div class="alert alert-warning mt-2">
-            &#9888; Save your admin token now — it will not be shown again.
-          </div>
-
           <a class="btn btn-primary btn-lg btn-full mt-2"
             :href="result && '/e/' + result.event_id">
-            View event →
+            Add my own times →
           </a>
         </div>
       </div>

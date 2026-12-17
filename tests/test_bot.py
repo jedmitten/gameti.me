@@ -1,15 +1,15 @@
 """Discord bot: grid building, outlook, rendering, store and extraction plumbing.
 No Discord or Anthropic calls; extraction uses a fake client."""
 import asyncio
-from datetime import date
+from datetime import date, datetime, timezone
 from types import SimpleNamespace
 
 import pytest
 
-from bot.dates import parse_day
 from bot.extract import ExtractionRefused, extract, transcript
-from bot.grid import best_date, build_grid, date_detail, outlook_text, person_summary
-from bot.replies import REACTION, reaction_targets
+from bot.grid import (DISCORD_EPOCH_MS, best_date, build_grid, date_detail, outlook_text,
+                      person_summary)
+from bot.main import REACTION, parse_day, reaction_targets
 from bot.models import Answer, ChatMessage, Extraction, Override, Roster
 from bot.render import render_png
 from bot.store import Store
@@ -105,7 +105,7 @@ def test_a_no_knocks_a_date_out(ext):
 
 def test_outlook_text_names_blockers(ext):
     text = outlook_text(build_grid(ext, [], TODAY), ext)
-    assert "**Not locked in yet.** The options: Proposed: 6pm at Tom's." in text
+    assert "**No date yet** (proposed: 6pm at Tom's). Here's how each one looks:" in text
     assert "Best fit" not in text   # options, not decisions
     assert "maybe: Raiko" in text  # short names come from the parentheses
     assert "Waiting on: Will" in text
@@ -113,7 +113,7 @@ def test_outlook_text_names_blockers(ext):
 
 def test_outlook_text_when_confirmed(ext):
     ext.confirmed_date = "2027-01-09"
-    assert "**Next session: Sat Jan 9, 6pm at Tom's** (locked in)" in \
+    assert "🎲 **Game on: Sat Jan 9, 6pm at Tom's!**" in \
         outlook_text(build_grid(ext, [], TODAY), ext)
 
 
@@ -231,7 +231,7 @@ def test_person_summary_covers_every_upcoming_date(ext):
 
 def test_person_summary_flags_inferred(ext):
     s = person_summary(build_grid(ext, [], TODAY), JED)
-    assert "Sat Jan 9 (someone said so for them; unconfirmed)" in s
+    assert "Sat Jan 9 (someone said this for them)" in s
 
 
 def test_person_summary_with_only_nos(ext):
@@ -284,11 +284,7 @@ def test_date_picker_and_buttons(ext):
         f"{SET_PREFIX}2027-01-09:yes", f"{SET_PREFIX}2027-01-09:maybe", f"{SET_PREFIX}2027-01-09:no"]
 
 
-# ── regressions from the Dec 17 review ───────────────────────────────────
-
-from datetime import datetime, timezone
-
-from bot.grid import DISCORD_EPOCH_MS
+# ── chat vs. explicit answers, date rules, notes, identity ───────────────
 
 
 def snowflake(when: datetime) -> str:
@@ -357,7 +353,7 @@ def test_yes_note_is_kept(ext):
 
 def test_bad_confirmed_date_does_not_crash(ext):
     ext.confirmed_date = "TBD"
-    assert "Not locked in yet" in outlook_text(build_grid(ext, [], TODAY), ext)
+    assert "No date yet" in outlook_text(build_grid(ext, [], TODAY), ext)
 
 
 def test_override_follows_user_id_across_nickname_change(tmp_path):
@@ -509,7 +505,7 @@ def test_registered_gm_replaces_the_guess():
 
 def test_guessed_gm_is_flagged(ext):
     text = outlook_text(build_grid(ext, [], TODAY), ext)
-    assert "GM guessed from the chat: GM" in text and "/gametime role" in text
+    assert "Looks like GM is GM. (GM: `/gametime role` to confirm.)" in text
 
 
 def test_co_gms_any_one_is_enough():
@@ -584,3 +580,36 @@ def test_bot_grid_uses_the_channel_roster(tmp_path):
     grid = asyncio.run(run())
     assert grid.roster.gms == (WILL,)        # registered GM, under their current name
     assert best_date(grid).date == "2027-01-08"  # Rick is just a player here
+
+
+def test_everyone_in_and_gm_in_are_flagged():
+    ext = _five([a(p, "2027-01-08", "yes") for p in (JED, JOSH, RICK, CHUCK, WILL)]
+                + [a(RICK, "2027-01-16", "yes")])
+    lines = outlook_text(build_grid(ext, [], TODAY, Roster(gms=(RICK,))), ext).splitlines()
+    jan8 = next(l for l in lines if "Fri Jan 8" in l)
+    jan16 = next(l for l in lines if "Sat Jan 16" in l)
+    assert jan8.startswith("- Fri Jan 8: 🎉 everyone's in") and "🎲 GM in" in jan8
+    assert "everyone's in" not in jan16 and "🎲 GM in" in jan16   # facts only, no pick
+
+
+def test_answer_buttons_read_naturally():
+    from bot.main import answer_buttons
+
+    async def build():
+        return [b.label for b in answer_buttons("2027-01-09").children]
+    assert asyncio.run(build()) == ["✅ I'm in", "🤔 Maybe", "❌ Can't"]
+
+
+def test_dotenv_fills_only_missing_vars(tmp_path, monkeypatch):
+    from bot.main import _load_dotenv
+    env = tmp_path / ".env"
+    env.write_text("# comment\nGT_A=from-file\nGT_B='quoted'\n\nGT_C=from-file\n")
+    monkeypatch.setenv("GT_C", "real")
+    monkeypatch.delenv("GT_A", raising=False)
+    monkeypatch.delenv("GT_B", raising=False)
+    _load_dotenv(str(env))
+    import os
+    assert (os.environ["GT_A"], os.environ["GT_B"], os.environ["GT_C"]) == \
+        ("from-file", "quoted", "real")
+    monkeypatch.delenv("GT_A")
+    monkeypatch.delenv("GT_B")
